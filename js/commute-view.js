@@ -1,11 +1,21 @@
-import { MAX_WEAPON_LEVEL, bossFloorFor, upgradeCost, weaponFor } from './balance.js';
+import { MAX_WEAPON_LEVEL, upgradeCost, weaponFor } from './balance.js';
 import { drawReferenceFloor, drawReferenceProp, drawReferenceActor, drawReferenceElevator } from './office-art.js';
 import { WIDTH, FLOOR, materials } from './office.js';
-import { PLAYER_HEARTS, weaponSlots, pageButton, LIFT_DURATION, LIFT_EXIT_DURATION, failureButtons, pauseActions, upgradeButtons, continueOffset, adOffset } from './commute.js';
+import { PLAYER_HEARTS, weaponSlots, LIFT_DURATION, LIFT_EXIT_DURATION, failureButtons, pauseActions,
+  armoryRow, adCardWidth, liftLayout } from './commute.js';
 
 const INK = '#101522';
 const WHITE = '#fff2d6';
 const GOLD = '#ffcc72';
+
+const energyIcon = ['.11.', '1221', '1221', '1111'];
+const flameIcon = ['...1..', '..11..', '..121.', '.12211', '112221', '122321', '.1331.', '..11..'];
+const weaponIcons = {
+  staple: ['..1111..', '.112211.', '111111..', '1.......', '1111111.'],
+  beam: ['.11111..', '112211..', '11212111', '111111..', '.1..1...'],
+  shred: ['.111111.', '11222211', '11111111', '.1.1.1..', '.2.2.2..'],
+  stamp: ['...11...', '..1221..', '..1111..', '.111111.', '11111111'],
+};
 
 export function paint(g) {
   const c = g.ctx;
@@ -287,6 +297,33 @@ export function paint(g) {
     }));
   };
 
+  const showEnergy = (x, y, hp) => {
+    pixelIcon(energyIcon, x, y, { 1: '#74aa9c', 2: '#bce8d8' });
+    for (let i = 0; i < PLAYER_HEARTS; i++) {
+      rect(x + 7 + i * 4, y + 1, 3, 3, i < hp ? '#86c9b7' : '#384651');
+    }
+  };
+  const showHeat = (x, y, balance) => {
+    pixelIcon(flameIcon, x, y, { 1: '#eb8461', 2: '#ffb05d', 3: '#ffe4a0' });
+    label(String(balance), x + 9, y - 1, 9, '#ffcb8e');
+  };
+  const weaponIcon = (weapon, x, y) => {
+    pixelIcon(weaponIcons[weapon.mode], x, y, { 1: weapon.accent, 2: '#f5e8d2' });
+  };
+  const clip = (x, y, w, height, draw) => {
+    c.save();
+    c.beginPath();
+    c.rect(x, y, w, Math.max(0, height));
+    c.clip();
+    draw();
+    c.restore();
+  };
+  const scrollIndicator = (x, top, visible, length, position) => {
+    if (length <= visible) return;
+    const thumb = Math.max(10, visible * visible / length);
+    rect(x, top, 1, visible, '#263543');
+    rect(x, top + (visible - thumb) * position / (length - visible), 1, thumb, '#7a99a5');
+  };
   const bottom = h - g.bottomInset;
   if (g.mode === 'play') {
     const shade = c.createLinearGradient(0, 0, 0, g.top + 52);
@@ -298,18 +335,9 @@ export function paint(g) {
     const heatWidth = 32;
     const heatX = energyX + energyWidth + 4;
     card(energyX, g.top, energyWidth, menuButton.h);
-    const iconY = Math.round(midTop) - 3;
-    pixelIcon(['.11.', '1221', '1221', '1111'], energyX + 5, iconY, { 1: '#74aa9c', 2: '#bce8d8' });
-    for (let i = 0; i < PLAYER_HEARTS; i++) {
-      const x = energyX + 12 + i * 4;
-      rect(x, midTop - 2, 3, 4, '#384651');
-      if (i < g.hp) rect(x, midTop - 2, 3, 4, '#86c9b7');
-    }
-
+    showEnergy(energyX + 5, midTop - 2, g.hp);
     card(heatX, g.top, heatWidth, menuButton.h);
-    const flame = ['...1..', '..11..', '..121.', '.12211', '112221', '122321', '.1331.', '..11..'];
-    pixelIcon(flame, heatX + 5, midTop - 4, { 1: '#eb8461', 2: '#ffb05d', 3: '#ffe4a0' });
-    label(String(g.heat), heatX + heatWidth - 4, midTop - 4.5, g.heat >= 100 ? 7 : 9, '#ffcb8e', 'right');
+    showHeat(heatX + 5, midTop - 4, g.heat);
     if (g.heatGainTime > 0) label('+' + g.heatGain, heatX + heatWidth - 2, g.top + menuButton.h + 1, 7, '#f6b678', 'right');
     drawMenuButton();
     if (g.boss?.hp > 0) {
@@ -329,13 +357,8 @@ export function paint(g) {
     lowerShade.addColorStop(0, '#080d1500');
     lowerShade.addColorStop(1, '#080d15d1');
     rect(0, bottom - 82, WIDTH, h - bottom + 82, lowerShade);
-    if (g.unlockedCount > 4) {
-      const y = bottom - pageButton.offset;
-      card(7, y - 10, 20, 20);
-      label((g.weaponPage + 1) + '/' + Math.ceil(g.unlockedCount / 4), 17, y - 3, 7, '#b8cbd7', 'center');
-    }
-    for (const [offset, slot] of weaponSlots.slice(0, g.unlockedCount - g.weaponPage * 4).entries()) {
-      const index = g.weaponPage * 4 + offset;
+    for (const [offset, index] of g.equipped.entries()) {
+      const slot = weaponSlots[offset];
       const weapon = weaponFor(index);
       const active = g.weapon === index;
       const x = slot.x;
@@ -349,7 +372,7 @@ export function paint(g) {
       c.strokeStyle = accent;
       c.lineWidth = active ? 1.25 : 0.7;
       c.stroke();
-      label(weapon.icon, x, y - 9, 10, active ? '#edf7f8' : '#afbfcd', 'center');
+      weaponIcon(weapon, x - 4, y - 7);
       label('Lv.' + g.upgrades[index], x, y + 3, 7, active ? '#c8e7ea' : '#a0aebb', 'center');
       label(weapon.name, x, y + 17, 7, active ? '#dce8ec' : '#a8b3bf', 'center');
     }
@@ -412,39 +435,85 @@ export function paint(g) {
     label(status, 45, g.top + 6, 8, adjusting ? '#a5ddc5' : '#bdcfdd', 'center');
     drawMenuButton();
 
+    {
+      c.save();
+      c.globalAlpha = adjusting ? 1 : leaving ? Math.max(0, 1 - progress * 3) : Math.min(1, progress * 3);
+      const y = g.top + 23;
+      card(12, y, 33, 17);
+      card(49, y, 48, 17);
+      showEnergy(16, y + 6, g.hp);
+      showHeat(54, y + 5, g.heat);
+      c.restore();
+    }
+
     if (adjusting) {
-      card(16, mid + 27, 160, 105);
-      label(g.newWeapon ? '获得 ' + g.newWeapon + ' Lv.1' : '注入火气', 22, mid + 32, 9, GOLD);
-      label('余额 ' + g.heat, 169, mid + 33, 8, '#ffc28b', 'right');
-      if (g.unlockedCount > 4) {
-        soft(72, mid + 30, 39, 12, 2, '#3b5060');
-        label('换页 ' + (g.upgradePage + 1), 91, mid + 32, 7, '#d9eced', 'center');
+      const layout = liftLayout(h);
+      const visibleHeight = layout.listEnd - layout.listTop;
+      card(10, layout.top, 107, layout.listEnd - layout.top + 3);
+      card(121, layout.top, 61, layout.listEnd - layout.top + 3);
+      label('武器', 15, layout.top + 5, 10, '#dceae8');
+      label('已装备 ' + g.equipped.length + '/2', 111, layout.top + 6, 7, '#92c7b9', 'right');
+      label('配饰', 128, layout.top + 5, 10, '#afbbca');
+      clip(14, layout.listTop, 100, visibleHeight, () => {
+        for (let index = 0; index < g.unlockedCount; index++) {
+          const y = layout.listTop + index * armoryRow - g.armoryScroll;
+          if (y + armoryRow < layout.listTop || y >= layout.listEnd) continue;
+          const weapon = weaponFor(index);
+          const level = g.upgrades[index];
+          const maxed = level >= MAX_WEAPON_LEVEL;
+          const cost = maxed ? 0 : upgradeCost(level);
+          const enough = !maxed && g.heat >= cost;
+          const equipped = g.equipped.includes(index);
+          soft(14, y, 99, 30, 2, equipped ? '#263d44' : '#202c39');
+          weaponIcon(weapon, 17, y + 5);
+          label(weapon.name, 29, y + 3, 8, '#dfe9ed');
+          label('Lv.' + level, 108, y + 3, 7, '#aac5cc', 'right');
+          const controls = [
+            { x: 15, w: 31, text: equipped ? '卸下' : '装备', enabled: equipped || g.equipped.length < 2 },
+            { x: 48, w: 31, text: maxed ? '满级' : '升 ' + cost, enabled: enough },
+            { x: 81, w: 31, text: '初始化', enabled: level > 1 },
+          ];
+          for (const control of controls) {
+            soft(control.x, y + 15, control.w, 13, 2, control.enabled ? '#3c5960' : '#26313f');
+            label(control.text, control.x + control.w / 2, y + 18, 7,
+              control.enabled ? '#e2f0eb' : '#7d8b99', 'center');
+          }
+        }
+      });
+      scrollIndicator(114, layout.listTop, visibleHeight, g.unlockedCount * armoryRow, g.armoryScroll);
+      clip(125, layout.listTop, 52, visibleHeight, () => {
+        const cy = layout.listTop + 38 - g.accessoryScroll;
+        label('暂无配饰', 151, cy, 8, '#7c8d9c', 'center');
+      });
+
+      soft(14, layout.buttons, 72, 23, 2, g.adUpgradeUsed ? '#2a3542' : '#40536a');
+      label(g.adUpgradeUsed ? '加速已使用' : '广告升级 +1', 50, layout.buttons + 7, 9,
+        g.adUpgradeUsed ? '#8c99a6' : '#e0edf5', 'center');
+      soft(92, layout.buttons, 86, 23, 2, g.equipped.length ? '#9bd4bf' : '#2a3542');
+      label(g.equipped.length ? '↓ 继续下行' : '请装备武器', 135, layout.buttons + 7, 9,
+        g.equipped.length ? '#172e32' : '#8c99a6', 'center');
+      if (g.newWeapon) label('获得 ' + g.newWeapon + ' Lv.1', 96, layout.top - 10, 7, '#f0ca93', 'center');
+
+      if (g.adSelecting && !paused) {
+        rect(0, 0, WIDTH, h, '#090f18ac');
+        card(10, layout.adY, 172, 83);
+        label('选择武器升一级', 17, layout.adY + 7, 10, '#f1f3ef');
+        label('关闭', 164, layout.adY + 8, 8, '#adbdcb', 'center');
+        clip(16, layout.adY + 23, 160, 54, () => {
+          for (let index = 0; index < g.unlockedCount; index++) {
+            const x = 16 + index * adCardWidth - g.adScroll;
+            if (x + adCardWidth <= 16 || x >= 176) continue;
+            const weapon = weaponFor(index);
+            const level = g.upgrades[index];
+            const maxed = level >= MAX_WEAPON_LEVEL;
+            soft(x + 2, layout.adY + 23, 44, 50, 3, maxed ? '#262e3c' : '#334c56');
+            weaponIcon(weapon, x + 20, layout.adY + 31);
+            label(weapon.name, x + 24, layout.adY + 43, 7, '#e2e9ee', 'center');
+            label(maxed ? '已满级' : 'Lv.' + level + ' → ' + (level + 1), x + 24, layout.adY + 55, 7,
+              maxed ? '#8593a0' : '#b8e5d5', 'center');
+          }
+        });
       }
-      rect(22, mid + 43, 148, 1, '#465666');
-      for (const [position, button] of upgradeButtons.entries()) {
-        const index = g.upgradePage * 4 + position;
-        if (index >= Math.max(4, g.unlockedCount)) continue;
-        const weapon = weaponFor(index);
-        const { x, offset } = button;
-        const y = mid + offset;
-        const unlocked = index < g.unlockedCount;
-        const level = g.upgrades[index];
-        const maxed = unlocked && level >= MAX_WEAPON_LEVEL;
-        const cost = unlocked && !maxed ? upgradeCost(level) : 0;
-        const available = unlocked && !maxed && g.heat >= cost;
-        soft(x, y, 72, 24, 2, available ? '#314c4c' : '#243240');
-        rect(x, y + 3, 1, 17, available ? '#9bd6bc' : '#546778');
-        label(weapon.name, x + 5, y + 3, 8, unlocked ? '#edf2f0' : '#a2afba');
-        if (unlocked) label('Lv.' + level, x + 66, y + 3, 7, '#aabcca', 'right');
-        const action = !unlocked ? (index < g.collectionCount ? '曾获得 · 本局待领取' : '击败第 ' + bossFloorFor(index) + ' 层强敌')
-          : maxed ? '已满级' : available ? '注入 ' + cost + ' 火气' : '需 ' + cost + ' 火气';
-        label(action, x + 5, y + 14, 7, available ? '#b2ead5' : '#99aabb');
-      }
-      soft(22, mid + adOffset, 60, 23, 2, '#263646');
-      label('广告加成', 52, mid + adOffset + 3, 8, '#adbdcb', 'center');
-      label('暂未开放', 52, mid + adOffset + 13, 6, '#8f9fac', 'center');
-      soft(88, mid + continueOffset, 82, 23, 2, '#9bd4bf');
-      label('↓ 继续下行', 129, mid + continueOffset + 7, 10, '#172e32', 'center');
     }
     if (!paused) return;
   }
@@ -477,10 +546,10 @@ export function paint(g) {
     for (const [i, offset] of failureButtons.entries()) {
       const y = mid + offset;
       soft(27, y, 138, 24, 3, i === 0 ? '#a0d6c4' : '#283545');
-      label(options[i], 34, y + 7, 9, i === 0 ? '#172e32' : i === 1 ? '#8192a2' : '#e4e9ed');
+      label(options[i], 34, y + 7, 9, i === 0 ? '#172e32' : i === 1 ? '#c4d8eb' : '#e4e9ed');
       if (i === 1) {
         soft(132, y + 5, 26, 14, 2, '#364454');
-        label('广告', 145, y + 8, 7, '#95a4b2', 'center');
+        label('广告', 145, y + 8, 7, '#b6cadd', 'center');
       }
     }
     return;

@@ -17,14 +17,14 @@ export const pauseActions = [
 const supervisorLines = ['都来帮一下！', '这事现在就办！', '把项目组叫来！'];
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
-export const upgradeButtons = [
-  { x: 22, offset: 46 }, { x: 98, offset: 46 },
-  { x: 22, offset: 73 }, { x: 98, offset: 73 },
-];
-export const adOffset = 102;
-export const continueOffset = 102;
-export const weaponSlots = [165, 128, 91, 54].map(x => ({ x, offset: 28, r: 16 }));
-export const pageButton = { x: 17, offset: 28, r: 13 };
+export const weaponSlots = [165, 128].map(x => ({ x, offset: 28, r: 16 }));
+export const armoryRow = 33;
+export const adCardWidth = 48;
+export function liftLayout(height) {
+  const top = height / 2 + 26;
+  return { top, listTop: top + 18, listEnd: height - 47, buttons: height - 39,
+    adY: height / 2 - 38 };
+}
 const chatter = ['这事得你处理', '找你有事', '来对一下需求', '就占你五分钟', '下班前给我', '顺手改一下', '客户在等', '拉个会吧'];
 const debris = {
   wall: [26, 1.1, 5, '#c4cfdf'],
@@ -77,6 +77,11 @@ export default class Main {
       for (const touch of Array.from(e.changedTouches)) this.startTouch(touch);
     });
     wx.onTouchMove(e => {
+      if (this.configTouch) {
+        const config = Array.from(e.touches).find(touch => touch.identifier === this.configTouch.id);
+        if (config) this.moveConfigTouch(config);
+        return;
+      }
       const t = Array.from(e.touches).find(touch => touch.identifier === this.touch?.id);
       if (!t) return;
       const drag = this.touch;
@@ -86,7 +91,7 @@ export default class Main {
       drag.y = t.clientY;
     });
     wx.onTouchEnd(e => this.endTouch(e));
-    wx.onTouchCancel(e => this.endTouch(e));
+    wx.onTouchCancel(e => this.endTouch(e, true));
     wx.onHide(() => {
       this.touch = null;
       this.last = null;
@@ -108,35 +113,41 @@ export default class Main {
     this.upgrades = [1];
     this.unlockedCount = 1;
     this.defeatedBosses = [];
-    this.weaponPage = 0;
-    this.upgradePage = 0;
+    this.equipped = [0];
+    this.invested = [0];
     this.weapon = 0;
     this.saveCheckpoint(1);
     this.loadFloor();
   }
 
-  saveCheckpoint(level, boss = null) {
+  snapshot(level, boss = null) {
     const count = boss ? Math.max(this.unlockedCount, boss.index + 1) : this.unlockedCount;
     const upgrades = this.upgrades.slice();
-    while (upgrades.length < count) upgrades.push(1);
-    this.checkpoint = {
-      level, upgrades, unlockedCount: count, heat: this.heat,
+    const invested = this.invested.slice();
+    while (upgrades.length < count) {
+      upgrades.push(1);
+      invested.push(0);
+    }
+    return {
+      level, upgrades, invested, equipped: this.equipped.slice(), unlockedCount: count, heat: this.heat,
       kills: this.kills, breaks: this.breaks, best: boss ? this.level : this.best,
       weapon: this.weapon, defeatedBosses: this.defeatedBosses.slice(),
     };
   }
 
-  retryFromCheckpoint() {
-    const checkpoint = this.checkpoint;
-    Object.assign(this, checkpoint, { upgrades: checkpoint.upgrades.slice(),
-      defeatedBosses: checkpoint.defeatedBosses.slice() });
-    this.weaponPage = Math.floor(this.weapon / 4);
-    this.newWeapon = null;
-    this.loadFloor();
+  saveCheckpoint(level, boss = null) {
+    this.checkpoint = this.snapshot(level, boss);
   }
 
-  loadFloor() {
-    const seed = Math.floor(Math.random() * 4294967296);
+  retry(snapshot) {
+    Object.assign(this, snapshot, { upgrades: snapshot.upgrades.slice(), invested: snapshot.invested.slice(),
+      equipped: snapshot.equipped.slice(), defeatedBosses: snapshot.defeatedBosses.slice() });
+    this.newWeapon = null;
+    this.loadFloor(snapshot.seed);
+  }
+
+  loadFloor(seed = Math.floor(Math.random() * 4294967296)) {
+    this.floorSnapshot = { ...this.snapshot(this.level), seed };
     Object.assign(this, office(this.level, seededRandom(seed)));
     this.encounter = makeEncounter(this.level, seed ^ 0x6b192373, this.defeatedBosses);
     this.enemies = this.encounter.enemies;
@@ -154,7 +165,12 @@ export default class Main {
     this.boss = null;
     this.bossFloor = this.encounter.bossIndex > 0;
     this.spawnGate = 0;
-    this.upgradePage = Math.floor(this.weapon / 4);
+    this.armoryScroll = 0;
+    this.accessoryScroll = 0;
+    this.adScroll = 0;
+    this.adSelecting = false;
+    this.adUpgradeUsed = false;
+    this.configTouch = null;
     this.hazards = [];
     this.stagedCrew = [];
     this.heatGain = 0;
@@ -188,6 +204,7 @@ export default class Main {
     this.resumeMode = this.mode;
     this.mode = 'paused';
     this.touch = null;
+    this.configTouch = null;
   }
 
   startTouch(t) {
@@ -201,7 +218,8 @@ export default class Main {
       if (x < 27 || x > 165) return;
       const action = failureButtons.findIndex(offset => y >= this.height / 2 + offset &&
         y < this.height / 2 + offset + 24);
-      if (action === 0) this.retryFromCheckpoint();
+      if (action === 0) this.retry(this.checkpoint);
+      if (action === 1) this.retry(this.floorSnapshot);
       if (action === 2) {
         this.reset();
         this.mode = 'title';
@@ -230,31 +248,18 @@ export default class Main {
       return;
     }
     if (this.mode === 'upgrade') {
-      const offset = y - this.height / 2;
-      if (x < 18 || x > 174) return;
-      const index = upgradeButtons.findIndex(button => x >= button.x && x < button.x + 72 &&
-        offset >= button.offset && offset < button.offset + 24);
-      if (index >= 0) this.upgradeWeapon(this.upgradePage * 4 + index);
-      else if (x >= 70 && x < 124 && offset >= 29 && offset < 44 && this.unlockedCount > 4) {
-        this.upgradePage = (this.upgradePage + 1) % Math.ceil(this.unlockedCount / 4);
-      }
-      else if (x >= 88 && x < 170 && offset >= continueOffset && offset < continueOffset + 23) {
-        this.mode = 'lift';
-        this.liftLeg = 'exit';
-        this.liftTime = LIFT_EXIT_DURATION;
-      }
+      if (!this.configTouch) this.configTouch = {
+        id: t.identifier, x, y, startX: x, startY: y, moved: false,
+        area: this.adSelecting ? 'ad' : x < 116 ? 'armory' : 'accessories',
+      };
       return;
     }
     if (this.mode !== 'play') return;
     const bottom = this.height - this.bottomInset;
     const inside = control => Math.hypot(x - control.x, y - (bottom - control.offset)) <= control.r;
-    if (this.unlockedCount > 4 && inside(pageButton)) {
-      this.weaponPage = (this.weaponPage + 1) % Math.ceil(this.unlockedCount / 4);
-      return;
-    }
-    const index = weaponSlots.slice(0, this.unlockedCount - this.weaponPage * 4).findIndex(inside);
+    const index = weaponSlots.slice(0, this.equipped.length).findIndex(inside);
     if (index >= 0) {
-      this.weapon = this.weaponPage * 4 + index;
+      this.weapon = this.equipped[index];
       return;
     }
     if (!this.touch && y > this.top + 29 && y < bottom) {
@@ -262,8 +267,89 @@ export default class Main {
     }
   }
 
-  endTouch(event) {
-    if (Array.from(event.changedTouches).some(t => t.identifier === this.touch?.id)) this.touch = null;
+  endTouch(event, cancelled = false) {
+    const touches = Array.from(event.changedTouches);
+    if (touches.some(t => t.identifier === this.touch?.id)) this.touch = null;
+    const config = this.configTouch;
+    const touch = config && touches.find(t => t.identifier === config.id);
+    if (!touch) return;
+    this.configTouch = null;
+    const x = touch.clientX / this.scale;
+    const y = touch.clientY / this.scale;
+    if (!cancelled && this.mode === 'upgrade' && !config.moved &&
+        Math.hypot(x - config.startX, y - config.startY) < 4) this.tapConfiguration(x, y);
+  }
+
+  moveConfigTouch(touch) {
+    const drag = this.configTouch;
+    const x = touch.clientX / this.scale;
+    const y = touch.clientY / this.scale;
+    const layout = liftLayout(this.height);
+    if (Math.hypot(x - drag.startX, y - drag.startY) >= 4) drag.moved = true;
+    if (drag.area === 'ad' && drag.startY >= layout.adY + 23 && drag.startY < layout.adY + 77) {
+      this.adScroll = clamp(this.adScroll + drag.x - x, 0, Math.max(0, this.unlockedCount * adCardWidth - 160));
+    } else if (drag.area !== 'ad' && drag.startY >= layout.listTop && drag.startY < layout.listEnd) {
+      const visible = layout.listEnd - layout.listTop;
+      if (drag.area === 'armory') {
+        this.armoryScroll = clamp(this.armoryScroll + drag.y - y, 0, Math.max(0, this.unlockedCount * armoryRow - visible));
+      } else {
+        this.accessoryScroll = clamp(this.accessoryScroll + drag.y - y, 0, Math.max(0, 132 - visible));
+      }
+    }
+    drag.x = x;
+    drag.y = y;
+  }
+
+  tapConfiguration(x, y) {
+    const layout = liftLayout(this.height);
+    if (this.adSelecting) {
+      if (x > 151 && y >= layout.adY && y < layout.adY + 22) this.adSelecting = false;
+      else if (x >= 16 && x < 176 && y >= layout.adY + 23 && y < layout.adY + 77) {
+        const index = Math.floor((x - 16 + this.adScroll) / adCardWidth);
+        if (!this.adUpgradeUsed && this.upgradeWeapon(index, true)) {
+          this.adUpgradeUsed = true;
+          this.adSelecting = false;
+        }
+      }
+      return;
+    }
+    if (y >= layout.buttons && y < layout.buttons + 23) {
+      if (x >= 14 && x < 86 && !this.adUpgradeUsed && this.upgrades.some(level => level < MAX_WEAPON_LEVEL)) {
+        this.adSelecting = true;
+        this.adScroll = 0;
+      }
+      if (x >= 92 && x < 178 && this.equipped.length) {
+        this.mode = 'lift';
+        this.liftLeg = 'exit';
+        this.liftTime = LIFT_EXIT_DURATION;
+      }
+      return;
+    }
+    if (x < 14 || x >= 113 || y < layout.listTop || y >= layout.listEnd) return;
+    const scrollY = y - layout.listTop + this.armoryScroll;
+    const index = Math.floor(scrollY / armoryRow);
+    if (index >= this.unlockedCount || scrollY % armoryRow < 15) return;
+    if (x < 48) this.toggleEquipped(index);
+    else if (x < 81) this.upgradeWeapon(index);
+    else this.resetWeapon(index);
+  }
+
+  toggleEquipped(index) {
+    const selected = this.equipped.indexOf(index);
+    if (selected >= 0) {
+      this.equipped.splice(selected, 1);
+      if (this.weapon === index) this.weapon = this.equipped[0] ?? 0;
+    } else if (this.equipped.length < 2) {
+      this.equipped.push(index);
+      if (this.equipped.length === 1) this.weapon = index;
+    }
+  }
+
+  resetWeapon(index) {
+    if (this.upgrades[index] <= 1) return;
+    this.heat += this.invested[index] || 0;
+    this.invested[index] = 0;
+    this.upgrades[index] = 1;
   }
 
   wallAt(x, y, r = 0) {
@@ -356,14 +442,16 @@ export default class Main {
     this.burst(x, y, '#fff4de', 10, angle + Math.PI);
   }
 
-  upgradeWeapon(index) {
-    if (index >= this.unlockedCount) return;
+  upgradeWeapon(index, free = false) {
+    if (index < 0 || index >= this.unlockedCount) return false;
     const level = this.upgrades[index];
-    if (level >= MAX_WEAPON_LEVEL) return;
-    const cost = upgradeCost(level);
-    if (this.heat < cost) return;
+    if (level >= MAX_WEAPON_LEVEL) return false;
+    const cost = free ? 0 : upgradeCost(level);
+    if (this.heat < cost) return false;
     this.heat -= cost;
+    this.invested[index] += cost;
     this.upgrades[index]++;
+    return true;
   }
 
   hitEnemy(e, damage, angle, force, stun, beamColor) {
@@ -862,9 +950,10 @@ export default class Main {
           const index = this.boss.index;
           this.newWeapon = weaponFor(index).name;
           this.upgrades[index] = 1;
+          this.invested[index] = 0;
           this.unlockedCount = index + 1;
           this.collectionCount = Math.max(this.collectionCount, this.unlockedCount);
-          this.upgradePage = Math.floor(index / 4);
+          this.armoryScroll = Math.max(0, this.unlockedCount * armoryRow - (liftLayout(this.height).listEnd - liftLayout(this.height).listTop));
           wx.setStorageSync?.('commute-collection', this.collectionCount);
         }
         this.mode = 'upgrade';
