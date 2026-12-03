@@ -1,8 +1,9 @@
-import { MAX_WEAPON_LEVEL, upgradeCost, weaponFor } from './balance.js';
+import { paperShapes } from './paper-wave.js';
+import { MAX_WEAPON_LEVEL, bossIndexAt, bossProfiles, crewNames, upgradeCost, weaponFor } from './balance.js';
 import { drawReferenceFloor, drawReferenceProp, drawReferenceActor, drawReferenceElevator } from './office-art.js';
 import { WIDTH, FLOOR, materials } from './office.js';
-import { PLAYER_HEARTS, weaponSlots, LIFT_DURATION, LIFT_EXIT_DURATION, failureButtons, pauseActions,
-  armoryRow, adCardWidth, liftLayout } from './commute.js';
+import { PLAYER_HEARTS, weaponSlots, LIFT_DURATION, LIFT_EXIT_DURATION, failureButtons, pauseActions, titleButtons,
+  armoryRow, adCardWidth, demoLayout, demoWeaponPageSize, liftLayout } from './commute.js';
 
 const INK = '#101522';
 const WHITE = '#fff2d6';
@@ -149,13 +150,14 @@ export function paint(g) {
         const glow = c.createLinearGradient(0, -width, 0, width);
         glow.addColorStop(0, '#8b73ff00');
         glow.addColorStop(0.3, color + '82');
-        glow.addColorStop(0.5, '#eee6ff');
+        glow.addColorStop(0.5, '#b2b2eaa0');
         glow.addColorStop(0.7, secondary + '82');
         glow.addColorStop(1, '#8b73ff00');
         rect(0, -width, length, width * 2, glow);
-        rect(0, -width / 3, length, width * 2 / 3, color);
-        rect(0, -width / 5, length, width * 2 / 5, secondary);
-        rect(0, -1.5 * pulse, length, 3 * pulse, '#fffffa');
+        rect(0, -width / 3, length, width * 2 / 3, color + 'aa');
+        rect(0, -width / 3, length, 1, secondary + 'b0');
+        rect(0, width / 3 - 1, length, 1, secondary + 'b0');
+        rect(0, -1.5 * pulse, length, 3 * pulse, '#cae9ff');
         rect(-5, -width / 2, 10, width, '#d8c3ff');
         rect(-3, -4, 6, 8, '#fffaf7');
         for (let i = 0; i < 15; i++) {
@@ -204,35 +206,250 @@ export function paint(g) {
     if (e.stun > 0.09) rect(e.x - 1, e.y - 9, 3, 2, GOLD);
   }
 
-  for (const b of g.bullets) {
-    const trail = Math.min(b.fromY - b.y, 3 + b.level);
-    rect(b.x - b.halfWidth, b.y, b.halfWidth * 2 + 1, trail, b.color + '50');
-    rect(b.x - 1, b.y, 3, trail, b.color);
-    rect(b.x - 1, b.y - 1, 3, 2, WHITE);
-    if (b.tier === 2) rect(b.x - 2, b.y - 2, 5, 1, GOLD);
-  }
-
-  for (const beam of g.beams) {
-    const age = 1 - beam.life / 0.22;
-    const width = Math.max(1, Math.round(beam.width * (1 - age * 0.85)));
-    const length = beam.y - beam.end;
-    rect(beam.x - width * 0.7, beam.end, width * 1.4, length, beam.color + '40');
-    rect(beam.x - width / 2, beam.end, width, length, beam.color);
-    rect(beam.x - 1, beam.end, age < 0.4 ? 3 : 1, length, '#fffaff');
-    const flare = (x, y, size) => {
-      rect(x - size, y - 1, size * 2 + 1, 3, beam.color);
-      rect(x - 1, y - size, 3, size * 2 + 1, beam.color);
-      rect(x - 2, y - 2, 5, 5, '#fffaff');
-    };
-    if (beam.stamp && age < 0.55) {
-      for (const p of beam.pulses) {
-        rect(p.x - 8, p.y - 8, 16, 2, beam.color);
-        rect(p.x - 8, p.y + 6, 16, 2, beam.color);
+  for (const wave of g.paperWaves) {
+    if (wave.owner && wave.owner.hp <= 0) continue;
+    const style = paperShapes[wave.tier];
+    if (wave.age < 0) {
+      if (wave.age < -0.82) continue;
+      c.beginPath();
+      c.moveTo(wave.x, wave.y);
+      for (const lane of wave.lanes) {
+        c.lineTo(wave.x + lane.dx * lane.reach, wave.y + lane.dy * lane.reach);
+      }
+      c.closePath();
+      c.fillStyle = '#c9cc9240';
+      c.fill();
+      c.strokeStyle = '#ffe0a687';
+      c.lineWidth = 1;
+      c.stroke();
+      for (let i = 0; i < 12; i++) {
+        const a = i * 2.399 + g.last * 0.005;
+        const radius = 6 + ((-wave.age * 14 + i * 3) % 17);
+        rect(wave.x + Math.cos(a) * radius, wave.y + Math.sin(a) * radius, 2, 1, '#fff3cd');
+      }
+      continue;
+    }
+    const progress = wave.age / wave.duration;
+    const fade = Math.max(0, 1 - Math.max(0, wave.age - wave.duration) / 0.22);
+    c.save();
+    c.globalAlpha = fade;
+    for (const [index, lane] of wave.lanes.entries()) {
+      if (lane.distance <= 0) continue;
+      const front = Math.min(lane.distance, lane.reach);
+      const center = 1 - Math.abs(lane.side);
+      const peaks = style.peaks === 3 ? Math.cos(lane.side * Math.PI * 3) * 5 : 0;
+      for (let layer = 0; layer < style.layers; layer++) {
+        for (let i = 0; i < 4; i++) {
+          if (style.torn && (index * 5 + layer + i) % (7 - style.torn) === 0) continue;
+          const curl = style.curl * Math.abs(lane.side) * Math.sin(progress * 12 + layer + i) * 3;
+          const jitter = Math.sin(index * 4.8 + i * 2 + progress * 8) * 5;
+          const distance = Math.max(0, Math.min(front, front - i * 6 - layer * 12 + jitter + peaks));
+          const x = wave.x + lane.dx * distance - lane.dy * curl;
+          const y = wave.y + lane.dy * distance + lane.dx * curl;
+          const bright = index % 4 === 0 || (wave.tier >= 2 && center > 0.76);
+          const w = 2 + (index + i) % 4 + Number(wave.tier >= 5 && layer === 0);
+          const color = bright ? '#fff6df' : layer % 2 ? wave.accent + 'a2' : wave.color;
+          rect(x, y, w, 1 + ((index + layer) % 2), color);
+          if (layer === 0 && i === 0) rect(x - 1, y - 1, w + 2, 4, wave.color + '35');
+        }
       }
     }
-    if (age < 0.55) {
-      flare(beam.x, beam.y - 3, 6 + Math.min(width, 12));
-      for (const p of beam.pulses) flare(p.x, p.y, 5 + Math.min(width, 10));
+    for (const mark of wave.marks) {
+      const age = wave.age - mark.at;
+      if (age > 0.24) continue;
+      const fragments = 5 + style.sparks;
+      for (let i = 0; i < fragments; i++) {
+        const angle = i * Math.PI * 2 / fragments + age * (2 + style.curl);
+        const radius = 3 + age * (38 + wave.tier * 3) + i % 3;
+        rect(mark.x + Math.cos(angle) * radius, mark.y + Math.sin(angle) * radius,
+          i % 3 + 1, 1, i % 2 ? wave.accent : '#fff6df');
+      }
+    }
+    c.restore();
+  }
+
+  for (const b of g.bullets) {
+    const tier = b.tier || 0;
+    const trail = Math.min(b.fromY - b.y, 5 + tier * 4);
+    const head = tier < 3 ? 3 : tier < 7 ? 5 : 7;
+    rect(b.x - 2, b.y, 5, trail, b.color + '38');
+    rect(b.x - 1, b.y, 3, trail, b.color);
+    rect(b.x - 1, b.y - 2, 3, head, '#fff7e2');
+    if (tier) {
+      rect(b.x - (tier >= 4 ? 4 : 2), b.y + 2, tier >= 4 ? 9 : 5, 1, b.accent);
+      const count = Math.min(8, tier + 1, Math.floor(trail / 3));
+      for (let i = 0; i < count; i++) {
+        const x = b.x + (i % 2 ? -1 : 1) * (3 + Math.floor(i / 2));
+        rect(x, b.y + 3 + i * 3, 1, tier >= 2 ? 3 : 1, i % 2 ? b.accent : b.color);
+      }
+    }
+    if (tier >= 6 && b.pierces) {
+      rect(b.x - 1, b.y + 3, 3, Math.min(13, trail), '#fff9e9');
+      rect(b.x - 5, b.y + 5, 11, 1, b.accent);
+    }
+    if (tier >= 8 && trail > 12) {
+      const phase = Math.floor(g.last / 15) % 9;
+      for (let i = phase; i < trail - 3; i += 10) {
+        rect(b.x - 6, b.y + i, 2, 1, b.accent);
+        rect(b.x + 5, b.y + i, 2, 1, b.accent);
+        rect(b.x - 3, b.y + i + 1, 7, 1, b.color + '90');
+      }
+    }
+  }
+
+  for (const mark of g.stapleMarks) {
+    const age = 1 - mark.life / mark.maxLife;
+    const burst = mark.kind === 'blast';
+    const pierce = mark.kind === 'pierce';
+    const count = burst ? 12 + mark.tier : pierce ? 9 : 6;
+    const radius = (burst ? 5 : 3) + age * (burst ? 20 : pierce ? 13 : 6);
+    for (let i = 0; i < count; i++) {
+      const angle = i * Math.PI * 2 / count;
+      const x = mark.x + Math.cos(angle) * radius;
+      const y = mark.y + Math.sin(angle) * radius * (pierce ? 0.61 : 1);
+      rect(x, y, burst && i % 3 === 0 ? 3 : 2, 1, (i % 2 ? mark.accent : mark.color) + (age < 0.55 ? 'db' : '65'));
+    }
+    if (age < 0.35) {
+      rect(mark.x - (burst ? 7 : 4), mark.y - 1, burst ? 15 : 9, 2, mark.color);
+      rect(mark.x - 1, mark.y - (pierce ? 8 : 4), 2, pierce ? 15 : 9, '#fff7e2');
+    }
+  }
+
+  const drawProjection = beam => {
+    const elapsed = beam.duration - beam.life;
+    const progress = elapsed / beam.duration;
+    const rise = Math.min(1, elapsed / 0.045);
+    const fade = 1 - Math.max(0, (progress - 0.5) / 0.5);
+    const main = beam.lanes.find(lane => lane.main);
+    const colors = ['#72aace', '#83d1f0', '#85d6bd', '#d99ac4', '#aca5ec', '#e0c38b'];
+    const spiral = (front) => {
+      if (!main || beam.tier < 5 || beam.tier === 7) return;
+      const start = main.end + 5;
+      const target = main.y - 3;
+      if (target - start < 14) return;
+      const amplitude = (beam.tier === 5 ? 6 : beam.tier === 6 ? 9.6 : 13.15) * beam.sideScale;
+      const pitch = beam.tier >= 8 ? 38 : 46;
+      const coilColors = ['#87cfff', '#a0e2dc', '#b9a9f3', '#e9aaca', '#e9cc9a'];
+      const spin = elapsed * 19;
+      c.save();
+      c.globalAlpha = (front ? 0.76 : 0.32) * fade * (0.55 + rise * 0.45);
+      for (let y = start; y < target - 1; y += 2) {
+        const angle = (target - y) / pitch * Math.PI * 2 - spin;
+        if ((Math.cos(angle) > 0) !== front) continue;
+        const next = angle - 2 / pitch * Math.PI * 2;
+        const x = beam.x + Math.sin(angle) * amplitude;
+        const xNext = beam.x + Math.sin(next) * amplitude;
+        const color = beam.tier === 9
+          ? coilColors[Math.floor((target - y + elapsed * 67) / 9) % coilColors.length]
+          : front ? '#a1d7ef' : '#7290bb';
+        line(x, y, xNext, y + 2, 1, color);
+      }
+      c.restore();
+    };
+
+    spiral(false);
+    for (const lane of beam.lanes) {
+      const length = lane.y - lane.end;
+      if (length <= 0) continue;
+      c.save();
+      c.globalAlpha = (0.55 + rise * 0.35) * fade;
+      if (lane.main) {
+        const haze = lane.width / 2 + 2;
+        const glow = c.createLinearGradient(lane.x - haze, 0, lane.x + haze, 0);
+        glow.addColorStop(0, '#74b6fd00');
+        glow.addColorStop(0.5, '#84c5f9cf');
+        glow.addColorStop(1, '#74b6fd00');
+        rect(lane.x - haze, lane.end, haze * 2, length, glow);
+        rect(lane.x - lane.width / 2, lane.end, lane.width, length, '#6c9ed788');
+        rect(lane.x - 1, lane.end, 2, length, '#b9eaff');
+        if (elapsed < 0.16) rect(lane.x - 1, lane.end, 3, Math.min(length, 5), '#d4f0fc');
+      } else {
+        const color = colors[lane.tint];
+        const fringe = Math.min(0.28, Math.max(0.12, 15 / length));
+        const taper = c.createLinearGradient(0, lane.end, 0, lane.y);
+        taper.addColorStop(0, color + '18');
+        taper.addColorStop(fringe, color);
+        taper.addColorStop(1 - fringe, color);
+        taper.addColorStop(1, color + '18');
+        rect(lane.x, lane.end, 1, length, taper);
+      }
+      c.restore();
+    }
+    spiral(true);
+
+    if (elapsed >= 0.16) return;
+    c.save();
+    c.globalAlpha = Math.max(0, 1 - elapsed / 0.16) * 0.72;
+    rect(beam.x - 4, beam.y - 5, 9, 2, '#7ebfff');
+    rect(beam.x - 2, beam.y - 7, 5, 5, '#bfecff');
+    for (const pulse of beam.pulses.slice(0, 9)) {
+      const size = pulse.kind === 'stop' ? 6 : 3;
+      rect(pulse.x - size, pulse.y, size * 2 + 1, 1, '#a3cffa');
+      rect(pulse.x, pulse.y - 2, 2, 4, '#c0def4');
+    }
+    c.restore();
+  };
+
+  for (const beam of g.beams) {
+    if (!beam.stamp) {
+      drawProjection(beam);
+      continue;
+    }
+    const age = 1 - beam.life / 0.22;
+    const tier = beam.tier || 0;
+    const accent = beam.accent || '#fff8ef';
+    const width = Math.max(1, Math.round(beam.width * (1 - age * 0.85)));
+    const length = beam.y - beam.end;
+    if (length <= 0) continue;
+    const outer = width * (0.85 + tier * 0.047);
+    const glow = c.createLinearGradient(beam.x - outer, 0, beam.x + outer, 0);
+    glow.addColorStop(0, beam.color + '00');
+    glow.addColorStop(0.28, beam.color + '46');
+    glow.addColorStop(0.5, beam.color + 'be');
+    glow.addColorStop(0.72, accent + '4f');
+    glow.addColorStop(1, accent + '00');
+    rect(beam.x - outer, beam.end, outer * 2, length, glow);
+    rect(beam.x - width / 2, beam.end, width, length, beam.color + 'bd');
+    const core = Math.max(1, (1 - age) * (3 + tier * 0.42));
+    rect(beam.x - core / 2, beam.end, core, length, '#fffaff');
+    if (tier > 0) {
+      const rail = width * (0.24 + tier * 0.026);
+      rect(beam.x - rail, beam.end, 1, length, accent);
+      rect(beam.x + rail, beam.end, 1, length, accent);
+      for (let i = 0; i < tier + 3; i++) {
+        const y = beam.end + (i * 23 + g.last * 0.22) % length;
+        const x = beam.x + (i % 2 ? 1 : -1) * (rail + i % 4);
+        rect(x, y, 1 + i % 2, 3 + tier % 4, i % 3 ? accent : '#fffaff');
+      }
+    }
+    const flare = (x, y, size) => {
+      rect(x - size, y - 1, size * 2 + 1, 3, beam.color);
+      rect(x - 1, y - size, 3, size * 2 + 1, accent);
+      rect(x - 2, y - 2, 5, 5, '#fffaff');
+      if (tier > 0) {
+        const spokes = 4 + 2 * tier;
+        const radius = size * (0.55 + age * 0.75) + tier * 0.7;
+        for (let i = 0; i < spokes; i++) {
+          const angle = i * Math.PI * 2 / spokes + age;
+          rect(x + Math.cos(angle) * radius, y + Math.sin(angle) * radius, 2, 1, i % 2 ? accent : beam.color);
+        }
+      }
+    };
+    if (age < 0.65) {
+      if (beam.stamp) {
+        for (const p of beam.pulses) {
+          const edge = 7 + Math.floor(tier * 0.75);
+          rect(p.x - edge, p.y - edge, edge * 2, 2, beam.color);
+          rect(p.x - edge, p.y + edge - 1, edge * 2, 2, accent);
+          if (tier >= 2) {
+            rect(p.x - edge, p.y - edge, 1, edge * 2, beam.color);
+            rect(p.x + edge - 1, p.y - edge, 1, edge * 2, accent);
+          }
+        }
+      }
+      flare(beam.x, beam.y - 3, 4 + Math.min(width, 9) + Math.floor(tier / 2));
+      for (const p of beam.pulses) flare(p.x, p.y, 3 + Math.min(width, 7));
+      if (tier >= 4) flare(beam.x, beam.end, 4 + Math.floor(tier / 2));
     }
   }
 
@@ -256,6 +473,11 @@ export function paint(g) {
       const streak = q.shape === 'spark' ? q.size * 2 + 3 : q.size + 3;
       const angle = q.shape === 'spark' ? Math.atan2(q.vy, q.vx) : q.turn;
       line(q.x, y, q.x - Math.cos(angle) * streak, y - Math.sin(angle) * streak, 1, q.color);
+    } else if (q.shape === 'foam') {
+      soft(q.x - 1, y, q.size + 2, q.size + 1, 2, q.color);
+    } else if (q.shape === 'ceramic') {
+      rect(q.x, y, q.size + 1, 1, q.color);
+      rect(q.x + 1, y + 1, Math.max(1, q.size - 1), 1, '#eee5d6');
     } else if (q.shape === 'water') {
       rect(q.x, y, 1 + q.size / 2, 2, q.color);
       if (q.z < 1) rect(q.x - 2, y + 1, q.size + 3, 1, '#8ee9ff77');
@@ -305,7 +527,7 @@ export function paint(g) {
   };
   const showHeat = (x, y, balance) => {
     pixelIcon(flameIcon, x, y, { 1: '#eb8461', 2: '#ffb05d', 3: '#ffe4a0' });
-    label(String(balance), x + 9, y - 1, 9, '#ffcb8e');
+    label(balance === Infinity ? '∞' : String(balance), x + 9, y - 1, 9, '#ffcb8e');
   };
   const weaponIcon = (weapon, x, y) => {
     pixelIcon(weaponIcons[weapon.mode], x, y, { 1: weapon.accent, 2: '#f5e8d2' });
@@ -324,12 +546,63 @@ export function paint(g) {
     rect(x, top, 1, visible, '#263543');
     rect(x, top + (visible - thumb) * position / (length - visible), 1, thumb, '#7a99a5');
   };
-  const bottom = h - g.bottomInset;
-  if (g.mode === 'play') {
-    const shade = c.createLinearGradient(0, 0, 0, g.top + 52);
-    shade.addColorStop(0, '#070c13ed');
-    shade.addColorStop(1, '#070c1300');
-    rect(0, 0, WIDTH, g.top + 52, shade);
+  const drawDemoSetup = () => {
+    const setup = g.demoSetup;
+    const { top, tabs, list, controls, buttons } = demoLayout(h, g.top);
+    const button = (text, x, y, w, size, active = false) => {
+      soft(x, y, w, 22, 2, active ? '#75bba6' : '#2b3e4c');
+      label(text, x + w / 2, y + 6, size, active ? '#102b2c' : '#d9e7ec', 'center');
+    };
+    rect(0, 0, WIDTH, h, '#090e16dc');
+    card(10, top, 172, 292);
+    label('Demo 关卡', 16, top + 7, 15, '#ecf2ee');
+    label('金币 ∞  ·  火气 ∞', 176, top + 14, 8, '#f5cb97', 'right');
+    button('武器 ' + setup.weapons.length + '/2', 16, tabs, 78, 9, setup.tab === 'weapons');
+    button('敌人设置', 98, tabs, 78, 9, setup.tab === 'enemies');
+
+    if (setup.tab === 'weapons') {
+      for (let slot = 0; slot < demoWeaponPageSize; slot++) {
+        const index = setup.page * demoWeaponPageSize + slot;
+        const x = slot % 2 ? 98 : 16;
+        const y = list + Math.floor(slot / 2) * 38;
+        const weapon = weaponFor(index);
+        const selected = setup.weapons.includes(index);
+        soft(x, y, 78, 34, 2, selected ? '#345c5d' : '#23333f');
+        if (selected) rect(x + 1, y + 3, 2, 28, '#a5dbbe');
+        weaponIcon(weapon, x + 35, y + 5);
+        label(weapon.name, x + 39, y + 16, 8, '#e1eced', 'center');
+        if (selected) label('已选', x + 39, y + 25, 6, '#b5e2ce', 'center');
+      }
+      button('‹', 16, controls, 27, 11);
+      button('›', 49, controls, 27, 11);
+      label('第 ' + (setup.page + 1) + ' 页', 82, controls + 6, 8, '#abc0cd');
+      button('Lv.' + setup.level + ' ↻', 132, controls, 44, 8);
+    } else {
+      const boss = bossIndexAt(setup.floor);
+      button('−', 16, list, 29, 12);
+      button('+', 147, list, 29, 12);
+      label('第 ' + setup.floor + ' 关', 96, list + 2, 11, '#e5efed', 'center');
+      if (boss) label(bossProfiles[(boss - 1) % 3].name, 96, list + 15, 7, '#e99d8e', 'center');
+      button(setup.useFloor ? '该关全部敌人 · 点此自选' : '自选敌人 · 点此恢复该关', 16, list + 31, 160, 8, setup.useFloor);
+      if (setup.useFloor) {
+        label('使用该关的员工组合和正式 Boss', 96, list + 69, 8, '#acc4cc', 'center');
+      } else {
+        for (let i = 0; i < crewNames.length + bossProfiles.length; i++) {
+          const isCrew = i < crewNames.length;
+          const id = isCrew ? i : i - crewNames.length + 1;
+          const name = isCrew ? crewNames[id] : bossProfiles[id - 1].name;
+          const selected = (isCrew ? setup.kinds : setup.bosses).includes(id);
+          button(name, i % 2 ? 98 : 16, list + 59 + Math.floor(i / 2) * 27, 78, 7, selected);
+        }
+      }
+    }
+
+    const ready = setup.weapons.length === 2 && (setup.useFloor || setup.kinds.length || setup.bosses.length);
+    button('返回', 16, buttons, 64, 9);
+    button(ready ? '开始 Demo' : setup.weapons.length < 2 ? '请选择两把武器' : '请选择敌人', 88, buttons, 88, 9, Boolean(ready));
+  };
+
+  const drawStatusBar = () => {
     const energyX = 7;
     const energyWidth = 35;
     const heatWidth = 32;
@@ -340,17 +613,31 @@ export function paint(g) {
     showHeat(heatX + 5, midTop - 4, g.heat);
     if (g.heatGainTime > 0) label('+' + g.heatGain, heatX + heatWidth - 2, g.top + menuButton.h + 1, 7, '#f6b678', 'right');
     drawMenuButton();
-    if (g.boss?.hp > 0) {
+  };
+  const bottom = h - g.bottomInset;
+  if (g.mode === 'play') {
+    const shade = c.createLinearGradient(0, 0, 0, g.top + 52);
+    shade.addColorStop(0, '#070c13ed');
+    shade.addColorStop(1, '#070c1300');
+    rect(0, 0, WIDTH, g.top + 52, shade);
+    drawStatusBar();
+    const boss = g.demo ? g.enemies.find(e => e.boss && e.active && e.hp > 0) : g.boss;
+    if (boss?.hp > 0) {
       card(23, g.top + 28, 146, 22);
-      label(g.boss.name, 30, g.top + 31, 8, '#ffc1b8');
-      label(g.boss.weapon.name + ' Lv.' + g.boss.weaponLevel, 163, g.top + 31, 7, '#d9c9ef', 'right');
+      label(boss.name, 30, g.top + 31, 8, '#ffc1b8');
+      label(boss.weapon.name + ' Lv.' + boss.weaponLevel, 163, g.top + 31, 7, '#d9c9ef', 'right');
       rect(30, g.top + 42, 132, 3, '#583346');
-      rect(30, g.top + 42, 132 * g.boss.hp / g.boss.maxHp, 3, '#e97578');
+      rect(30, g.top + 42, 132 * boss.hp / boss.maxHp, 3, '#e97578');
     } else {
       const status = g.liftReady ? '电梯已开门' : g.camera > 0 ? '↑ 电梯'
         : '剩余 ' + g.remainingEnemies + ' · 电梯封锁';
       card(51, g.top + 28, 90, 12);
       label(status, 96, g.top + 30, 8, g.liftReady ? '#9effca' : '#c5b493', 'center');
+    }
+
+    if (g.demo) {
+      card(8, g.top + 53, 41, 12);
+      label('金币 ∞', 28, g.top + 55, 7, '#f1cd96', 'center');
     }
 
     const lowerShade = c.createLinearGradient(0, bottom - 82, 0, h);
@@ -378,6 +665,10 @@ export function paint(g) {
     }
   }
   if (g.mode === 'play') return;
+  if (g.mode === 'demoSetup') {
+    drawDemoSetup();
+    return;
+  }
   const mid = h / 2;
   const paused = g.mode === 'paused';
   const mode = paused ? g.resumeMode : g.mode;
@@ -390,21 +681,25 @@ export function paint(g) {
     const glide = leaving ? progress * progress : 1 - (1 - progress) ** 3;
     const cabinY = adjusting ? dockY : leaving
       ? dockY + (h + 43 - dockY) * glide : -43 + (dockY + 43) * glide;
-    const shaft = c.createLinearGradient(36, 0, 156, 0);
+    const shaft = c.createLinearGradient(64, 0, 128, 0);
     shaft.addColorStop(0, '#0c111a');
     shaft.addColorStop(0.49, '#1a2633');
     shaft.addColorStop(1, '#0c111a');
     rect(0, 0, WIDTH, h, '#0a1119');
-    rect(40, 0, 112, h, shaft);
-    rect(39, 0, 2, h, '#253341');
-    rect(151, 0, 2, h, '#253341');
-    for (const x of [52, 140]) {
+    rect(64, 0, 64, h, shaft);
+    rect(63, 0, 2, h, '#253341');
+    rect(127, 0, 2, h, '#253341');
+    for (const x of [68, 124]) {
       rect(x, 0, 2, h, '#344557');
       rect(x + 2, 0, 1, h, '#151f2c');
       for (let y = -21; y < h; y += 24) rect(x - 2, y, 6, 2, '#485a68');
     }
     for (const x of [89, 101]) rect(x, 0, 2, Math.max(0, cabinY - 26), '#657381');
 
+    c.save();
+    c.translate(96, 0);
+    c.scale(0.79, 1);
+    c.translate(-96, 0);
     soft(61, cabinY - 27, 70, 56, 4, '#080d14');
     soft(63, cabinY - 29, 66, 55, 4, '#65778b');
     soft(65, cabinY - 27, 62, 51, 3, '#25323f');
@@ -429,32 +724,21 @@ export function paint(g) {
     }
     rect(64, cabinY + 21, 64, 3, '#acbec5');
     rect(78, cabinY - 27, 36, 3, adjusting ? '#9dd5bb' : '#96b5c4');
+    c.restore();
 
-    card(12, g.top, 67, 19);
-    const status = adjusting ? '停靠 · 武器调整' : '↓ 电梯下行';
-    label(status, 45, g.top + 6, 8, adjusting ? '#a5ddc5' : '#bdcfdd', 'center');
-    drawMenuButton();
-
-    {
-      c.save();
-      c.globalAlpha = adjusting ? 1 : leaving ? Math.max(0, 1 - progress * 3) : Math.min(1, progress * 3);
-      const y = g.top + 23;
-      card(12, y, 33, 17);
-      card(49, y, 48, 17);
-      showEnergy(16, y + 6, g.hp);
-      showHeat(54, y + 5, g.heat);
-      c.restore();
+    drawStatusBar();
+    if (!adjusting) {
+      card(69, g.top + menuButton.h + 6, 54, 16);
+      label('↓ 电梯下行', 96, g.top + menuButton.h + 10, 8, '#bdcfdd', 'center');
     }
 
     if (adjusting) {
       const layout = liftLayout(h);
       const visibleHeight = layout.listEnd - layout.listTop;
-      card(10, layout.top, 107, layout.listEnd - layout.top + 3);
-      card(121, layout.top, 61, layout.listEnd - layout.top + 3);
-      label('武器', 15, layout.top + 5, 10, '#dceae8');
-      label('已装备 ' + g.equipped.length + '/2', 111, layout.top + 6, 7, '#92c7b9', 'right');
-      label('配饰', 128, layout.top + 5, 10, '#afbbca');
-      clip(14, layout.listTop, 100, visibleHeight, () => {
+      card(5, layout.top, 57, layout.listEnd - layout.top + 3);
+      label('武器', 10, layout.top + 4, 10, '#dceae8');
+      label('装备 ' + g.equipped.length + '/2', 57, layout.top + 15, 7, '#92c7b9', 'right');
+      clip(6, layout.listTop, 54, visibleHeight, () => {
         for (let index = 0; index < g.unlockedCount; index++) {
           const y = layout.listTop + index * armoryRow - g.armoryScroll;
           if (y + armoryRow < layout.listTop || y >= layout.listEnd) continue;
@@ -462,37 +746,37 @@ export function paint(g) {
           const level = g.upgrades[index];
           const maxed = level >= MAX_WEAPON_LEVEL;
           const cost = maxed ? 0 : upgradeCost(level);
-          const enough = !maxed && g.heat >= cost;
           const equipped = g.equipped.includes(index);
-          soft(14, y, 99, 30, 2, equipped ? '#263d44' : '#202c39');
-          weaponIcon(weapon, 17, y + 5);
-          label(weapon.name, 29, y + 3, 8, '#dfe9ed');
-          label('Lv.' + level, 108, y + 3, 7, '#aac5cc', 'right');
+          soft(6, y, 54, 44, 2, equipped ? '#263d44' : '#202c39');
+          weaponIcon(weapon, 9, y + 4);
+          label(weapon.name, 19, y + 2, 7, '#dfe9ed');
+          label('Lv.' + level, 57, y + 9, 6, '#aac5cc', 'right');
           const controls = [
-            { x: 15, w: 31, text: equipped ? '卸下' : '装备', enabled: equipped || g.equipped.length < 2 },
-            { x: 48, w: 31, text: maxed ? '满级' : '升 ' + cost, enabled: enough },
-            { x: 81, w: 31, text: '初始化', enabled: level > 1 },
+            { x: 7, w: 25, y: 16, text: equipped ? '卸下' : '装备', enabled: equipped || g.equipped.length < 2 },
+            { x: 34, w: 25, y: 16, text: '初始化', enabled: level > 1 },
+            { x: 7, w: 52, y: 30, text: maxed ? '已满级' : '升级 · ' + cost, enabled: !maxed && g.heat >= cost },
           ];
           for (const control of controls) {
-            soft(control.x, y + 15, control.w, 13, 2, control.enabled ? '#3c5960' : '#26313f');
-            label(control.text, control.x + control.w / 2, y + 18, 7,
+            soft(control.x, y + control.y, control.w, 12, 2, control.enabled ? '#3c5960' : '#26313f');
+            label(control.text, control.x + control.w / 2, y + control.y + 3, 7,
               control.enabled ? '#e2f0eb' : '#7d8b99', 'center');
           }
         }
       });
-      scrollIndicator(114, layout.listTop, visibleHeight, g.unlockedCount * armoryRow, g.armoryScroll);
-      clip(125, layout.listTop, 52, visibleHeight, () => {
-        const cy = layout.listTop + 38 - g.accessoryScroll;
-        label('暂无配饰', 151, cy, 8, '#7c8d9c', 'center');
-      });
+      scrollIndicator(60, layout.listTop, visibleHeight, g.unlockedCount * armoryRow, g.armoryScroll);
 
-      soft(14, layout.buttons, 72, 23, 2, g.adUpgradeUsed ? '#2a3542' : '#40536a');
-      label(g.adUpgradeUsed ? '加速已使用' : '广告升级 +1', 50, layout.buttons + 7, 9,
-        g.adUpgradeUsed ? '#8c99a6' : '#e0edf5', 'center');
-      soft(92, layout.buttons, 86, 23, 2, g.equipped.length ? '#9bd4bf' : '#2a3542');
-      label(g.equipped.length ? '↓ 继续下行' : '请装备武器', 135, layout.buttons + 7, 9,
-        g.equipped.length ? '#172e32' : '#8c99a6', 'center');
-      if (g.newWeapon) label('获得 ' + g.newWeapon + ' Lv.1', 96, layout.top - 10, 7, '#f0ca93', 'center');
+      const actions = [
+        { label: g.equipped.length ? '↓ 继续下一关' : '请装备武器', bg: g.equipped.length ? '#9bd4bf' : '#25323f',
+          ink: g.equipped.length ? '#172e32' : '#8293a3' },
+        { label: g.adUpgradeUsed ? '加速已使用' : '广告升级 +1', bg: '#35475d', ink: '#c7dbe6' },
+        { label: '退出到主界面', bg: '#263340', ink: '#d5b6b0' },
+      ];
+      for (const [i, action] of actions.entries()) {
+        const y = layout.actionsY + i * 24;
+        soft(67, y, 58, 21, 2, action.bg);
+        label(action.label, 96, y + 6, 8, action.ink, 'center');
+      }
+      if (g.newWeapon) label('获得 ' + g.newWeapon + ' Lv.1', 96, layout.actionsY + 76, 7, '#f0ca93', 'center');
 
       if (g.adSelecting && !paused) {
         rect(0, 0, WIDTH, h, '#090f18ac');
@@ -522,7 +806,7 @@ export function paint(g) {
     card(23, mid - 57, 146, 124);
     rect(29, mid - 49, 2, 15, '#9bd4bf');
     label('暂停', 36, mid - 48, 15, '#eef4f4');
-    label('火气 ' + g.heat, 155, mid - 44, 8, '#ffc28b', 'right');
+    label('火气 ' + (g.demo ? '∞' : g.heat), 155, mid - 44, 8, '#ffc28b', 'right');
     rect(37, mid - 26, 118, 1, '#435568');
     for (const [i, button] of pauseActions.entries()) {
       const y = mid + button.offset;
@@ -554,10 +838,21 @@ export function paint(g) {
     }
     return;
   }
-  rect(14, mid - 56, 164, 109, '#192436');
-  rect(14, mid - 56, 164, 3, GOLD);
-  label('火拼下班路', 96, mid - 36, 23, GOLD, 'center');
-  label('拖动屏幕移动 · 右侧换武器', 96, mid - 3, 9, WHITE, 'center');
-  rect(52, mid + 18, 88, 22, '#63e1bc');
-  label('点按开始', 96, mid + 23, 10, INK, 'center');
+  card(16, mid - 73, 160, 172);
+  rect(16, mid - 73, 160, 2, GOLD);
+  label('火拼下班路', 96, mid - 57, 22, GOLD, 'center');
+  const resume = g.storySave;
+  const subtitle = g.demoNotice || (resume ? '已存档 · 第 ' + resume.run.level + ' 关' : '拖动屏幕移动');
+  label(subtitle, 96, mid - 17, 9, '#acc6cc', 'center');
+
+  const menu = [
+    { label: resume ? '继续游戏' : '开始游戏', color: '#82cbb2', ink: INK },
+    { label: '新游戏', color: '#30475a', ink: WHITE },
+    { label: 'Demo 关卡', color: '#30475a', ink: WHITE },
+  ];
+  for (const [i, item] of menu.entries()) {
+    const y = mid + titleButtons[i];
+    soft(35, y, 122, 24, 3, item.color);
+    label(item.label, 96, y + 6, 10, item.ink, 'center');
+  }
 }

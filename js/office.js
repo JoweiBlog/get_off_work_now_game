@@ -2,6 +2,10 @@ export const WIDTH = 192;
 export const FLOOR = 880;
 
 export const materials = {
+  sofa: { hp: 18, color: '#585268', top: '#9a8da6' },
+  bookshelf: { hp: 18, color: '#6c5848', top: '#b2a088' },
+  coffee: { hp: 18, color: '#554942', top: '#ac8b75' },
+  whiteboard: { hp: 9, color: '#79858a', top: '#c7d0ce' },
   wall: { hp: 18, color: '#596778', top: '#9eabb6' },
   workstation: { hp: 18, color: '#78604c', top: '#bfa17d' },
   cartons: { hp: 18, color: '#9c7b53', top: '#c9ae83' },
@@ -20,7 +24,7 @@ export const materials = {
   speaker: { hp: 18, color: '#454c58', top: '#9ca6af' },
 };
 
-export function office(level, random = Math.random) {
+export function office(level, random = Math.random, demo = false) {
   const solids = [];
   const rooms = [];
   const mirror = random() < 0.5;
@@ -67,31 +71,58 @@ export function office(level, random = Math.random) {
   divider(649, ['glass', 'wall', 'glass']);
   scatter(int(2, 4), [20, 574, 172, 640], [['copier', 17, 11], ['cooler', 9, 13], ['plant', 12, 13]]);
 
-  zone(418, 145, 'meeting');
-  divider(520, ['glass', 'wall']);
-  scatter(int(1, 2), [38, 454, 154, 493], [['desk', 37, 13]]);
-  scatter(int(2, 4), [39, 471, 154, 511], [['chair', 8, 7]]);
-  prop(int(62, 86), int(427, 438), 42, 7, 'screen');
-  scatter(int(2, 4), [18, 435, 174, 510], [['plant', 12, 12], ['cooler', 9, 12], ['copier', 16, 12]]);
-
-  zone(300, 105, 'storage');
-  divider(360, ['wall', 'glass', 'metal']);
-  scatter(int(3, 6), [20, 375, 172, 402], [['cartons', 24, 16], ['box', 14, 12]]);
-  scatter(int(2, 4), [22, 308, 170, 350], [['metal', 19, 12], ['box', 14, 12], ['cartons', 23, 16]]);
-
-  zone(159, 128, 'activity');
-  divider(255, ['glass', 'wall']);
-  for (const y of [int(186, 194), int(215, 229)]) {
-    for (const x of [int(24, 40), int(45, 62), int(125, 138), int(143, 155)]) {
-      if (random() < 0.85) prop(x, y, 9, 8, 'chair');
+  const roomsToPlace = ['meeting', 'storage', 'activity', 'studio'];
+  for (let i = roomsToPlace.length - 1; i > 0; i--) {
+    const next = int(0, i);
+    [roomsToPlace[i], roomsToPlace[next]] = [roomsToPlace[next], roomsToPlace[i]];
+  }
+  for (const [index, style] of roomsToPlace.entries()) {
+    const y = 62 + index * 128 + int(0, 7);
+    zone(y, 112, style);
+    if (random() < 0.82) divider(y + int(82, 105), ['glass', 'wall', 'glass']);
+    if (style === 'meeting') {
+      const layout = int(0, 2);
+      if (layout === 0) {
+        prop(int(53, 85), y + int(44, 64), 58, 14, 'desk');
+      } else if (layout === 1) {
+        const x = choose([42, 109]);
+        prop(x, y + int(30, 46), 20, 37, 'desk');
+        prop(x + (x < 80 ? 52 : -52), y + int(61, 79), 32, 11, 'desk');
+      } else {
+        scatter(2, [24, y + 27, 168, y + 90], [['desk', 35, 13]]);
+      }
+      scatter(3, [27, y + 37, 165, y + 102], [['chair', 8, 7]]);
+      prop(int(51, 95), y + int(12, 19), 43, 8, choose(['whiteboard', 'screen']));
+      scatter(3, [18, y + 17, 174, y + 100], [['plant', 12, 12], ['coffee', 12, 13], ['sofa', 29, 12]]);
+    } else if (style === 'storage') {
+      scatter(int(6, 9), [20, y + 12, 172, y + 107],
+        [['cartons', 24, 16], ['box', 14, 12], ['metal', 19, 12], ['bookshelf', 25, 14]]);
+    } else if (style === 'activity') {
+      prop(choose([23, 129]), y + int(19, 63), 38, 12, 'sofa');
+      scatter(int(4, 7), [20, y + 9, 172, y + 102],
+        [['desk', 25, 12], ['chair', 9, 8], ['plant', 13, 12], ['coffee', 12, 13], ['bookshelf', 22, 12]]);
+    } else {
+      deskRow(choose([22, 113]), y + int(28, 63), int(1, 2));
+      prop(int(57, 86), y + int(11, 21), 43, 7, 'screen');
+      scatter(int(4, 7), [22, y + 15, 170, y + 107],
+        [['set', 22, 8], ['camera', 13, 9], ['lamp', 10, 9], ['speaker', 11, 12], ['sofa', 27, 12]]);
     }
   }
-  scatter(int(3, 5), [20, 168, 172, 234], [['plant', 13, 12], ['lamp', 10, 8], ['speaker', 10, 10]]);
 
-  zone(62, 91, 'studio');
-  divider(138, ['glass', 'wall']);
-  scatter(int(4, 6), [22, 73, 170, 130], [['set', 22, 8], ['camera', 13, 9], ['lamp', 10, 9], ['speaker', 11, 12]]);
-  prop(int(64, 86), int(73, 85), 42, 7, 'screen');
+  if (demo) {
+    // Put a few targets in the first firing lanes and vary the materials deeper in the floor.
+    for (const x of [58, 91, 124]) {
+      prop(x, 632, 14, 9, 'box');
+      prop(x, 606, 14, 8, 'glass');
+    }
+    scatter(5, [20, 563, 172, 627],
+      [['workstation', 20, 14], ['desk', 24, 12], ['glass', 14, 8], ['chair', 9, 8]]);
+    for (const room of rooms) {
+      if (room.style === 'desks') continue;
+      scatter(4, [22, room.y + 18, 171, room.y + 106],
+        [['desk', 23, 12], ['cartons', 16, 12], ['glass', 14, 8], ['metal', 16, 11]]);
+    }
+  }
 
   for (const item of [...solids, ...rooms]) item.y += 48;
   return {

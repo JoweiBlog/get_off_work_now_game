@@ -43,13 +43,14 @@ export function drawReferenceFloor(ctx, rooms, camera, height) {
 const props = {
   wall: 'partition', workstation: 'desk', desk: 'table', metal: 'cabinet',
   chair: 'chair', plant: 'plant', box: 'boxes', cartons: 'boxes', glass: 'partition',
+  sofa: 'sofa', bookshelf: 'shelf', coffee: 'coffee',
   set: 'partition', copier: 'printer', cooler: 'water', speaker: 'cabinet',
 };
 const naturalSizes = {
   chair: [12, 12], plant: [12, 12], water: [12, 12], boxes: [12, 12],
-  printer: [24, 12], partition: [null, 12],
+  printer: [24, 12], partition: [null, 12], coffee: [12, 12], sofa: [null, 12],
 };
-const decor = { screen: ['tv', null, 12], camera: ['laptop', 9, 6], lamp: ['callbtn', 12, 12] };
+const decor = { whiteboard: ['whiteboard', 44, 12], screen: ['tv', null, 12], camera: ['laptop', 9, 6], lamp: ['callbtn', 12, 12] };
 
 function softenEdges(ctx, draw) {
   ctx.save();

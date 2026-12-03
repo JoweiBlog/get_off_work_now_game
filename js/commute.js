@@ -1,13 +1,20 @@
-import { MAX_WEAPON_LEVEL, bossProfiles, makeEncounter, seededRandom, upgradeCost, weaponFor } from './balance.js';
+import { CombatAudio } from './combat-audio.js';
+import { makePaperWave, paperContact } from './paper-wave.js';
+import { MAX_WEAPON_LEVEL, bossIndexAt, bossProfiles, makeDemoCrew, makeEncounter, projectionCooldown, projectionLanes, seededRandom, upgradeCost, weaponEffect, weaponFor } from './balance.js';
 import { WIDTH, FLOOR, office, materials } from './office.js';
 import { paint } from './commute-view.js';
 
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const SCROLL_SPEED = 18;
+const softProps = new Set(['box', 'cartons', 'sofa', 'plant', 'set']);
+const glassProps = new Set(['glass', 'screen']);
 export const PLAYER_HEARTS = 5;
 export const LIFT_DURATION = 1.45;
 export const LIFT_EXIT_DURATION = 1.05;
 const hapticsKey = 'commute-haptics';
+const storyKey = 'commute-story-v1';
+const saveModes = ['play', 'lift', 'upgrade', 'over'];
+export const titleButtons = [7, 37, 67];
 export const failureButtons = [-17, 13, 43];
 export const pauseActions = [
   { label: '继续游戏', offset: -20 },
@@ -17,16 +24,27 @@ export const pauseActions = [
 const supervisorLines = ['都来帮一下！', '这事现在就办！', '把项目组叫来！'];
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
+export const demoWeaponPageSize = 8;
+export function demoLayout(height, safeTop) {
+  const top = Math.max(safeTop + 22, (height - 292) / 2);
+  return { top, tabs: top + 33, list: top + 65, controls: top + 232, buttons: top + 261 };
+}
+
 export const weaponSlots = [165, 128].map(x => ({ x, offset: 28, r: 16 }));
-export const armoryRow = 33;
+export const armoryRow = 46;
 export const adCardWidth = 48;
 export function liftLayout(height) {
-  const top = height / 2 + 26;
-  return { top, listTop: top + 18, listEnd: height - 47, buttons: height - 39,
-    adY: height / 2 - 38 };
+  const mid = height / 2;
+  const top = Math.max(49, mid - 115);
+  return { top, listTop: top + 24, listEnd: height - 28,
+    actionsY: mid + 27, adY: mid - 38 };
 }
 const chatter = ['这事得你处理', '找你有事', '来对一下需求', '就占你五分钟', '下班前给我', '顺手改一下', '客户在等', '拉个会吧'];
 const debris = {
+  sofa: [21, 0.72, 2, '#c9bed8'],
+  bookshelf: [28, 0.94, 3, '#e8d0a2'],
+  coffee: [28, 1.02, 3, '#ccac83'],
+  whiteboard: [23, 1.13, 3, '#dce7ed'],
   wall: [26, 1.1, 5, '#c4cfdf'],
   workstation: [28, 1.12, 4, '#9eeeff'],
   cartons: [25, 0.9, 3, '#ffdaa9'],
@@ -44,11 +62,6 @@ const debris = {
   cooler: [25, 1.05, 3, '#96e8ff'],
   speaker: [24, 1.1, 3, '#ffd094'],
 };
-const tiers = [
-  ['#ffe6a4', '#ffc16e', '#fff4d8'],
-  ['#9df1ff', '#a9a3ff', '#ffe5ff'],
-];
-
 export default class Main {
   constructor() {
     const { windowWidth, windowHeight, pixelRatio = 1, safeArea } = wx.getWindowInfo
@@ -71,6 +84,9 @@ export default class Main {
     this.collectionCount = Math.max(1, Number(wx.getStorageSync?.('commute-collection')) || 1);
     this.hapticsEnabled = wx.getStorageSync?.(hapticsKey) !== false;
     this.lastVibration = -Infinity;
+    this.combatAudio = new CombatAudio();
+    this.storySave = this.readStorySave();
+    this.saveElapsed = 0;
     this.reset();
     this.mode = 'title';
     wx.onTouchStart(e => {
@@ -93,12 +109,18 @@ export default class Main {
     wx.onTouchEnd(e => this.endTouch(e));
     wx.onTouchCancel(e => this.endTouch(e, true));
     wx.onHide(() => {
+      this.saveStory();
       this.touch = null;
       this.last = null;
       if (this.mode === 'play' || this.mode === 'lift' || this.mode === 'upgrade') this.openMenu();
     });
     const frame = time => {
-      this.update(this.last == null ? 0 : clamp((time - this.last) / 1000, 0, 0.033));
+      const dt = this.last == null ? 0 : clamp((time - this.last) / 1000, 0, 0.033);
+      this.update(dt);
+      if (!this.demo && saveModes.includes(this.mode)) {
+        this.saveElapsed += dt;
+        if (this.saveElapsed >= 4) this.saveStory();
+      }
       this.last = time;
       paint(this);
       requestAnimationFrame(frame);
@@ -106,7 +128,74 @@ export default class Main {
     requestAnimationFrame(frame);
   }
 
+  readStorySave() {
+    try {
+      const raw = wx.getStorageSync?.(storyKey);
+      if (!raw) return null;
+      const save = JSON.parse(raw);
+      if (save.version !== 1 || !saveModes.includes(save.mode) || !Number.isInteger(save.run?.level) ||
+          save.run.level < 1 || !Array.isArray(save.enemies) || !Array.isArray(save.solids) ||
+          !Array.isArray(save.run.upgrades) || !Array.isArray(save.run.equipped) ||
+          !save.run.defeatedBosses || !save.floorSnapshot || !save.checkpoint ||
+          !Number.isFinite(save.player?.x) || !Number.isFinite(save.player?.y) ||
+          !Number.isFinite(save.camera) || !Number.isFinite(save.hp)) return null;
+      return save;
+    } catch {
+      return null;
+    }
+  }
+
+  saveStory() {
+    const mode = this.mode === 'paused' ? this.resumeMode : this.mode;
+    if (this.demo || !saveModes.includes(mode)) return;
+    this.saveElapsed = 0;
+    const save = {
+      version: 1, mode, run: this.snapshot(this.level),
+      checkpoint: this.checkpoint, floorSnapshot: this.floorSnapshot,
+      rooms: this.rooms, solids: this.solids, enemies: this.enemies, stagedCrew: this.stagedCrew,
+      bossIndex: this.enemies.indexOf(this.boss),
+      player: this.player, camera: this.camera, hp: this.hp, invulnerable: this.invulnerable,
+      spawnGate: this.spawnGate, liftLeg: this.liftLeg, liftTime: this.liftTime,
+      newWeapon: this.newWeapon, adUpgradeUsed: this.adUpgradeUsed,
+    };
+    try {
+      const serialized = JSON.stringify(save);
+      this.storySave = JSON.parse(serialized);
+      wx.setStorageSync?.(storyKey, serialized);
+    } catch {
+      // Keep the run playable when the storage API is unavailable.
+    }
+  }
+
+  startStory(fresh = false) {
+    this.demoNotice = null;
+    const save = !fresh && this.storySave;
+    if (!save) {
+      this.reset();
+      this.saveStory();
+      return;
+    }
+    this.demo = false;
+    this.demoCoins = 0;
+    const copy = JSON.parse(JSON.stringify(save));
+    Object.assign(this, copy.run);
+    this.loadFloor(copy.floorSnapshot.seed);
+    const { rooms, solids, enemies, stagedCrew, bossIndex, player, camera, hp, invulnerable,
+      spawnGate, liftLeg, liftTime, newWeapon, adUpgradeUsed, checkpoint, floorSnapshot, mode } = copy;
+    Object.assign(this, { rooms, solids, enemies, stagedCrew, player, camera, hp, invulnerable,
+      spawnGate, liftLeg, liftTime, newWeapon, adUpgradeUsed, checkpoint, floorSnapshot, mode });
+    this.boss = enemies[bossIndex] ?? null;
+    this.saveElapsed = 0;
+  }
+
+  returnToTitle() {
+    this.saveStory();
+    this.finishDemo();
+  }
+
   reset() {
+    this.demo = false;
+    this.demoCoins = 0;
     this.level = 1;
     this.best = 0;
     this.kills = this.breaks = this.heat = 0;
@@ -144,11 +233,12 @@ export default class Main {
       equipped: snapshot.equipped.slice(), defeatedBosses: snapshot.defeatedBosses.slice() });
     this.newWeapon = null;
     this.loadFloor(snapshot.seed);
+    this.saveStory();
   }
 
   loadFloor(seed = Math.floor(Math.random() * 4294967296)) {
     this.floorSnapshot = { ...this.snapshot(this.level), seed };
-    Object.assign(this, office(this.level, seededRandom(seed)));
+    Object.assign(this, office(this.level, seededRandom(seed), this.demo));
     this.encounter = makeEncounter(this.level, seed ^ 0x6b192373, this.defeatedBosses);
     this.enemies = this.encounter.enemies;
     if (this.encounter.weakIndex) {
@@ -166,16 +256,18 @@ export default class Main {
     this.bossFloor = this.encounter.bossIndex > 0;
     this.spawnGate = 0;
     this.armoryScroll = 0;
-    this.accessoryScroll = 0;
     this.adScroll = 0;
     this.adSelecting = false;
     this.adUpgradeUsed = false;
     this.configTouch = null;
     this.hazards = [];
+    this.paperWaves = [];
     this.stagedCrew = [];
+    this.newWeapon = null;
     this.heatGain = 0;
     this.heatGainTime = 0;
     this.bullets = [];
+    this.stapleMarks = [];
     this.beams = [];
     this.particles = [];
     this.impacts = [];
@@ -183,6 +275,91 @@ export default class Main {
     this.touch = null;
     this.cooldown = this.shake = this.hurt = 0;
     this.mode = 'play';
+  }
+
+  openDemo() {
+    this.demoSetup = {
+      tab: 'weapons', page: 0, level: 1, floor: 1, weapons: [0, 1],
+      kinds: [0, 1, 2, 3, 4], bosses: [], useFloor: true,
+    };
+    this.mode = 'demoSetup';
+  }
+
+  startDemo() {
+    const setup = this.demoSetup;
+    if (!setup || setup.weapons.length !== 2 || (!setup.kinds.length && !setup.bosses.length && !setup.useFloor)) return;
+    this.reset();
+    this.demo = true;
+    this.demoCoins = Infinity;
+    this.level = setup.floor;
+    this.equipped = setup.weapons.slice();
+    this.weapon = this.equipped[0];
+    this.unlockedCount = Math.max(...this.equipped) + 1;
+    this.upgrades = [];
+    for (const index of this.equipped) this.upgrades[index] = setup.level;
+    this.heat = Infinity;
+    this.loadFloor();
+    this.bossFloor = false;
+    const formal = bossIndexAt(setup.floor);
+    const demoBosses = setup.useFloor ? formal ? [formal] : [] : setup.bosses;
+    const crew = setup.useFloor ? this.encounter.enemies.map(enemy => ({ ...enemy, reward: 0 }))
+      : makeDemoCrew(this.encounter, setup.kinds);
+    this.enemies = crew.concat(demoBosses.map((index, i) => ({
+      ...this.createBoss(index), demoTarget: true, planned: true, active: false, reward: 0,
+      x: demoBosses.length === 1 ? WIDTH / 2 : 43 + i * 52, progress: 1, spawnDelay: 0.35 + i * 0.55, entry: 'room',
+    })));
+  }
+
+  finishDemo(note = null) {
+    this.combatAudio.stop();
+    this.reset();
+    this.demoNotice = note;
+    this.mode = 'title';
+  }
+
+  tapDemo(x, y) {
+    const setup = this.demoSetup;
+    const layout = demoLayout(this.height, this.top);
+    if (y >= layout.buttons && y < layout.buttons + 25) {
+      if (x >= 16 && x < 80) this.mode = 'title';
+      if (x >= 88 && x < 176) this.startDemo();
+      return;
+    }
+    if (x < 16 || x >= 176) return;
+    if (y >= layout.tabs && y < layout.tabs + 24) {
+      setup.tab = x < 96 ? 'weapons' : 'enemies';
+      return;
+    }
+    if (setup.tab === 'weapons') {
+      if (y >= layout.list && y < layout.list + 152) {
+        const index = setup.page * demoWeaponPageSize + Math.floor((y - layout.list) / 38) * 2 + Number(x >= 96);
+        if (setup.weapons.includes(index)) setup.weapons = setup.weapons.filter(weapon => weapon !== index);
+        else if (setup.weapons.length < 2) setup.weapons.push(index);
+      } else if (y >= layout.controls && y < layout.controls + 23) {
+        if (x < 47) setup.page = Math.max(0, setup.page - 1);
+        else if (x < 80) setup.page++;
+        else if (x >= 132) setup.level = setup.level >= MAX_WEAPON_LEVEL ? 1
+          : setup.level === 1 ? 10 : Math.min(MAX_WEAPON_LEVEL, setup.level + 10);
+      }
+      return;
+    }
+    if (y >= layout.list && y < layout.list + 28) {
+      if (x < 45) setup.floor = Math.max(1, setup.floor - 1);
+      else if (x > 147) setup.floor++;
+      return;
+    }
+    if (y >= layout.list + 31 && y < layout.list + 54) {
+      setup.useFloor = !setup.useFloor;
+      return;
+    }
+    if (!setup.useFloor && y >= layout.list + 59 && y < layout.list + 167) {
+      const index = Math.floor((y - layout.list - 59) / 27) * 2 + Number(x >= 96);
+      const pool = index < 5 ? setup.kinds : setup.bosses;
+      const choice = index < 5 ? index : index - 4;
+      const at = pool.indexOf(choice);
+      if (at >= 0) pool.splice(at, 1);
+      else pool.push(choice);
+    }
   }
 
   get pendingEnemies() {
@@ -201,6 +378,7 @@ export default class Main {
   }
 
   openMenu() {
+    this.combatAudio.stop();
     this.resumeMode = this.mode;
     this.mode = 'paused';
     this.touch = null;
@@ -208,22 +386,28 @@ export default class Main {
   }
 
   startTouch(t) {
-    if (this.mode === 'title') {
-      this.reset();
-      return;
-    }
     const x = t.clientX / this.scale;
     const y = t.clientY / this.scale;
+    if (this.mode === 'title') {
+      const mid = this.height / 2;
+      if (x < 35 || x > 157) return;
+      const action = titleButtons.findIndex(offset => y >= mid + offset && y < mid + offset + 24);
+      if (action === 0) this.startStory();
+      if (action === 1) this.startStory(true);
+      if (action === 2) this.openDemo();
+      return;
+    }
+    if (this.mode === 'demoSetup') {
+      this.tapDemo(x, y);
+      return;
+    }
     if (this.mode === 'over') {
       if (x < 27 || x > 165) return;
       const action = failureButtons.findIndex(offset => y >= this.height / 2 + offset &&
         y < this.height / 2 + offset + 24);
       if (action === 0) this.retry(this.checkpoint);
       if (action === 1) this.retry(this.floorSnapshot);
-      if (action === 2) {
-        this.reset();
-        this.mode = 'title';
-      }
+      if (action === 2) this.returnToTitle();
       return;
     }
     if (this.mode === 'paused') {
@@ -235,10 +419,7 @@ export default class Main {
         this.hapticsEnabled = !this.hapticsEnabled;
         wx.setStorageSync?.(hapticsKey, this.hapticsEnabled);
       }
-      if (action === 2) {
-        this.reset();
-        this.mode = 'title';
-      }
+      if (action === 2) this.returnToTitle();
       return;
     }
     const { menuButton } = this;
@@ -250,7 +431,7 @@ export default class Main {
     if (this.mode === 'upgrade') {
       if (!this.configTouch) this.configTouch = {
         id: t.identifier, x, y, startX: x, startY: y, moved: false,
-        area: this.adSelecting ? 'ad' : x < 116 ? 'armory' : 'accessories',
+        area: this.adSelecting ? 'ad' : x >= 4 && x < 63 ? 'armory' : null,
       };
       return;
     }
@@ -288,13 +469,9 @@ export default class Main {
     if (Math.hypot(x - drag.startX, y - drag.startY) >= 4) drag.moved = true;
     if (drag.area === 'ad' && drag.startY >= layout.adY + 23 && drag.startY < layout.adY + 77) {
       this.adScroll = clamp(this.adScroll + drag.x - x, 0, Math.max(0, this.unlockedCount * adCardWidth - 160));
-    } else if (drag.area !== 'ad' && drag.startY >= layout.listTop && drag.startY < layout.listEnd) {
+    } else if (drag.area === 'armory' && drag.startY >= layout.listTop && drag.startY < layout.listEnd) {
       const visible = layout.listEnd - layout.listTop;
-      if (drag.area === 'armory') {
-        this.armoryScroll = clamp(this.armoryScroll + drag.y - y, 0, Math.max(0, this.unlockedCount * armoryRow - visible));
-      } else {
-        this.accessoryScroll = clamp(this.accessoryScroll + drag.y - y, 0, Math.max(0, 132 - visible));
-      }
+      this.armoryScroll = clamp(this.armoryScroll + drag.y - y, 0, Math.max(0, this.unlockedCount * armoryRow - visible));
     }
     drag.x = x;
     drag.y = y;
@@ -313,25 +490,32 @@ export default class Main {
       }
       return;
     }
-    if (y >= layout.buttons && y < layout.buttons + 23) {
-      if (x >= 14 && x < 86 && !this.adUpgradeUsed && this.upgrades.some(level => level < MAX_WEAPON_LEVEL)) {
-        this.adSelecting = true;
-        this.adScroll = 0;
-      }
-      if (x >= 92 && x < 178 && this.equipped.length) {
+    if (x >= 67 && x < 125 && y >= layout.actionsY && y < layout.actionsY + 71) {
+      const offset = y - layout.actionsY;
+      if (offset < 21 && this.equipped.length) {
         this.mode = 'lift';
         this.liftLeg = 'exit';
         this.liftTime = LIFT_EXIT_DURATION;
+      } else if (offset >= 24 && offset < 45 && !this.adUpgradeUsed &&
+          this.upgrades.some(level => level < MAX_WEAPON_LEVEL)) {
+        this.adSelecting = true;
+        this.adScroll = 0;
+      } else if (offset >= 48 && offset < 69) {
+        this.returnToTitle();
       }
       return;
     }
-    if (x < 14 || x >= 113 || y < layout.listTop || y >= layout.listEnd) return;
+    if (x < 6 || x >= 60 || y < layout.listTop || y >= layout.listEnd) return;
     const scrollY = y - layout.listTop + this.armoryScroll;
     const index = Math.floor(scrollY / armoryRow);
-    if (index >= this.unlockedCount || scrollY % armoryRow < 15) return;
-    if (x < 48) this.toggleEquipped(index);
-    else if (x < 81) this.upgradeWeapon(index);
-    else this.resetWeapon(index);
+    const localY = scrollY % armoryRow;
+    if (index >= this.unlockedCount) return;
+    if (localY >= 16 && localY < 28) {
+      if (x < 33) this.toggleEquipped(index);
+      else this.resetWeapon(index);
+    } else if (localY >= 30 && localY < 42) {
+      this.upgradeWeapon(index);
+    }
   }
 
   toggleEquipped(index) {
@@ -404,8 +588,12 @@ export default class Main {
   }
 
   hitWall(b, damage, x, y, angle) {
+    if (b.hp <= 0) return;
+    const sound = glassProps.has(b.type) ? 'hit-glass' : softProps.has(b.type) ? 'hit-soft' : 'hit-hard';
     this.vibrateOnHit();
     b.hp = Math.max(0, b.hp - damage);
+    this.combatAudio.impact('material', sound, b.hp ? 1 : b.type === 'glass' || b.type === 'screen' ? 3 : 2,
+      b.hp ? 0.42 : 0.88);
     b.flash = 0.10;
     const m = materials[b.type];
     const [count, scale, shake, spark] = debris[b.type];
@@ -416,6 +604,7 @@ export default class Main {
     this.breaks++;
     this.shake = Math.max(this.shake, shake * 0.65);
     const shards = {
+      sofa: 'foam', bookshelf: 'paper', coffee: 'water', whiteboard: 'ceramic',
       wall: 'chunk', workstation: 'splinter', cartons: 'paper', desk: 'splinter', box: 'paper', metal: 'spark',
       set: 'paper', chair: 'splinter', screen: 'glass', camera: 'spark',
       glass: 'glass', plant: 'paper', lamp: 'spark',
@@ -427,7 +616,9 @@ export default class Main {
     this.impacts.push({ x: cx, y: cy, life: 0.28, scale, color: spark });
     for (let i = 0; i < count; i++) {
       const fragment = b.type === 'workstation' && i % 4 === 0 ? 'glass'
-        : b.type === 'cartons' && i % 5 === 0 ? 'chunk' : shape;
+        : b.type === 'cartons' && i % 5 === 0 ? 'chunk'
+        : b.type === 'bookshelf' && i % 3 === 0 ? 'splinter'
+        : b.type === 'coffee' && i % 4 === 0 ? 'ceramic' : shape;
       const a = i % 3 === 0 ? Math.random() * Math.PI * 2 : angle + (Math.random() - 0.5) * 2.7;
       const speed = (35 + Math.random() * 100) * scale;
       const life = 0.28 + Math.random() * 0.6;
@@ -458,14 +649,15 @@ export default class Main {
     if (e.hp <= 0) return;
     this.vibrateOnHit();
     e.hp = Math.max(0, e.hp - damage);
-    e.flash = 0.12;
+    this.combatAudio.impact('enemy', 'blast', e.hp ? 1 : 2, e.hp ? 0.29 : 0.8);
+    e.flash = beamColor ? 0.055 : 0.12;
     e.stun = Math.max(e.stun, stun);
     e.vx = Math.cos(angle) * force;
     e.vy = Math.sin(angle) * force;
     if (beamColor) {
       e.burn = e.hp ? 0.42 : 0.62;
       e.burnColor = beamColor;
-      this.burst(e.x, e.y, beamColor, 10, angle);
+      this.burst(e.x, e.y, beamColor, 6, angle);
     } else {
       const count = e.hp ? 6 : 14;
       this.burst(e.x, e.y, '#ffdb9e', count, angle - 0.9);
@@ -484,34 +676,155 @@ export default class Main {
     const p = this.player;
     const type = this.weapon;
     const level = this.upgrades[type];
-    const tier = level >= 8 ? 2 : level >= 4 ? 1 : 0;
     const weapon = weaponFor(type);
     const variant = weapon.variant || 1;
     const stamp = weapon.mode === 'stamp';
-    const color = type < 2 ? tiers[type][tier] : weapon.accent;
+    const { tier, color, accent } = weaponEffect(weapon.mode, level);
+    this.combatAudio.play(weapon.mode === 'beam' ? 'laser' : 'fire-heavy');
     if (weapon.mode === 'beam' || stamp) {
-      this.cooldown = Math.max(stamp ? 0.46 : 0.32, (stamp ? 1.04 : 0.72) - level * 0.027);
-      this.fireBeam(level, color, stamp, variant);
+      this.cooldown = stamp ? Math.max(0.46, 1.04 - level * 0.027) : projectionCooldown(level);
+      this.fireBeam(level, color, stamp, variant, tier, accent);
       return;
     }
 
-    const shredder = weapon.mode === 'shred';
-    const speed = (shredder ? 340 : 290) + Math.min(level, 24) * 8;
-    this.cooldown = Math.max(shredder ? 0.14 : 0.105, (shredder ? 0.28 : 0.19) - level * 0.008);
-    for (const offset of shredder ? [-11, 0, 11] : [0]) {
-      const x = clamp(p.x + offset, 0, WIDTH);
-      this.bullets.push({
-        x, y: p.y, fromY: p.y, speed,
-        remaining: Math.min(p.y - this.camera + 48, shredder ? 160 + Math.min(level, 18) * 5 : Infinity),
-        damage: (shredder ? 5 : 7) + level * 2 + (variant - 1) * 2,
-        force: 33 + Math.min(level, 12) * 5, stun: Math.min(0.28, 0.025 * level),
-        color, tier, level, halfWidth: 4 + Math.min(4, Math.floor(level / 4)),
-      });
+    if (weapon.mode === 'shred') {
+      this.cooldown = Math.max(0.29, 0.64 - level * 0.0055);
+      this.paperWaves.push(makePaperWave({
+        x: p.x, y: p.y - 5, angle: -Math.PI / 2,
+        reach: 124 + Math.min(level, 55) * 1.25, spread: 0.49 + Math.min(level, 45) * 0.002,
+        delay: 0, duration: 0.46, damage: 13 + level * 3 + (variant - 1) * 3,
+        color, accent, tier,
+      }));
+      this.burst(p.x, p.y - 6, color, 8 + tier, -Math.PI / 2);
+      return;
     }
+
+    this.cooldown = Math.max(0.105, 0.19 - level * 0.008);
+    if (tier) this.stapleMarks.push({ kind: 'muzzle', x: p.x, y: p.y - 6, color, accent, tier, life: 0.11, maxLife: 0.11 });
+    this.bullets.push({
+      x: p.x, y: p.y, fromY: p.y, speed: 290 + Math.min(level, 24) * 8,
+      remaining: p.y - this.camera + 48,
+      damage: 7 + level * 2 + (variant - 1) * 2,
+      force: 33 + Math.min(level, 12) * 5, stun: Math.min(0.28, 0.025 * level),
+      passes: level >= 90 ? 4 : level >= 70 ? 3 : level >= 60 ? 2 : level >= 30 ? 1 : 0,
+      pierces: 0, color, accent, tier, level, halfWidth: 4 + Math.min(4, Math.floor(level / 4)),
+    });
     this.burst(p.x, p.y - 7, color, 2 + Math.min(12, level), -Math.PI / 2);
   }
 
-  fireBeam(level, color, stamp = false, variant = 1) {
+  updatePaperWaves(dt) {
+    for (const wave of this.paperWaves) {
+      if (wave.owner && wave.owner.hp <= 0) continue;
+      const previous = Math.min(1, Math.max(0, wave.age / wave.duration));
+      wave.age += dt;
+      if (wave.age < 0 || previous >= 1 || dt <= 0) continue;
+      const current = Math.min(1, wave.age / wave.duration);
+      for (const lane of wave.lanes) {
+        const limit = lane.reach * current;
+        while (!lane.stopped && lane.distance < limit) {
+          lane.distance = Math.min(limit, lane.distance + 3);
+          const x = wave.x + lane.dx * lane.distance;
+          const y = wave.y + lane.dy * lane.distance;
+          if (x < 0 || x > WIDTH || y < 0 || y > FLOOR) {
+            lane.stopped = true;
+            continue;
+          }
+          const wall = this.wallAt(x, y);
+          if (!wall) continue;
+          if (!wave.owner && !wave.hits.has(wall)) {
+            wave.hits.add(wall);
+            const damage = Math.max(1, Math.round(wave.damage * (1 - 0.44 * Math.abs(lane.side))));
+            this.hitWall(wall, damage, x, y, lane.angle);
+            wave.marks.push({ x, y, at: wave.age });
+          }
+          lane.stopped = wall.hp > 0;
+        }
+      }
+      if (wave.owner) {
+        if (!wave.group.hit && paperContact(wave, this.player, previous, current, 4) &&
+            this.clearLine(wave, this.player) && this.hitPlayer()) wave.group.hit = true;
+        continue;
+      }
+      for (const enemy of this.enemies) {
+        if (!enemy.active || !enemy.hp || wave.hits.has(enemy)) continue;
+        const hit = paperContact(wave, enemy, previous, current, enemy.kind === 2 ? 8 : 5);
+        if (!hit || !this.clearLine(wave, enemy)) continue;
+        wave.hits.add(enemy);
+        const damage = Math.max(1, Math.round(wave.damage * (1 - 0.44 * Math.abs(hit.side))));
+        this.hitEnemy(enemy, damage, hit.angle, 36 + wave.tier * 2, 0.1);
+        wave.marks.push({ x: enemy.x, y: enemy.y, at: wave.age });
+        this.burst(enemy.x, enemy.y, wave.color, 5 + wave.tier, hit.angle);
+      }
+    }
+    this.paperWaves = this.paperWaves.filter(wave =>
+      (!wave.owner || wave.owner.hp > 0) && wave.age < wave.duration + 0.22);
+  }
+
+  fireProjection(level, color, variant, tier, accent) {
+    const { x, y } = this.player;
+    const top = Math.min(y, Math.max(0, Math.floor(this.camera) - 16));
+    const struck = new Set();
+    const pulses = [];
+    const lanes = [];
+
+    const verticalRange = y - top;
+    const sideScale = Math.max(0, Math.min(1, (Math.min(x, WIDTH - x) - 1) / 14));
+    for (const { offset, near, far, width, tint } of projectionLanes(level)) {
+      const laneX = x + offset * sideScale;
+      if (laneX < 0 || laneX > WIDTH) continue;
+      const startY = y - verticalRange * near;
+      const innerEnd = Math.min(startY, top + verticalRange * far);
+      if (offset && !this.clearLine({ x: laneX, y }, { x: laneX, y: startY })) continue;
+      let end = innerEnd;
+      const laneDamage = Math.round((9 + level * 3 + (variant - 1) * 3) * (offset === 0 ? 1 : 0.78));
+
+      const contacts = [];
+      for (const target of this.solids) {
+        const at = Math.min(startY, target.y + target.h);
+        if (target.hp && laneX >= target.x && laneX <= target.x + target.w &&
+            target.y < startY && at >= innerEnd) contacts.push({ target, at, wall: true });
+      }
+      for (const target of this.enemies) {
+        if (target.active && target.hp && target.y >= innerEnd && target.y < startY &&
+            Math.abs(target.x - laneX) <= (target.kind === 2 ? 9 : 6) + width / 2 &&
+            this.clearLine({ x: laneX, y: target.y }, target)) {
+          contacts.push({ target, at: target.y, wall: false });
+        }
+      }
+      contacts.sort((a, b) => b.at - a.at || Number(b.wall) - Number(a.wall));
+
+      for (const { target, at, wall } of contacts) {
+        if (!struck.has(target) && target.hp > 0) {
+          struck.add(target);
+          if (wall) {
+            this.hitWall(target, laneDamage, laneX, at, -Math.PI / 2);
+            pulses.push({ x: laneX, y: at, kind: target.hp > 0 ? 'stop' : 'break' });
+          } else {
+            this.hitEnemy(target, laneDamage, -Math.PI / 2, 33 + Math.min(12, level) * 8,
+              0.10 + Math.min(0.33, level * 0.028), color);
+            pulses.push({ x: target.x, y: at, kind: 'enemy' });
+          }
+        }
+        if (wall && target.hp > 0) {
+          end = at;
+          break;
+        }
+      }
+      lanes.push({ x: laneX, y: startY, end, width, tint, main: offset === 0 });
+    }
+
+    this.beams = this.beams.filter(beam => beam.stamp);
+    const duration = 0.32 + Math.min(0.09, tier * 0.011);
+    this.beams.push({ x, y, lanes, color, accent, tier, pulses, stamp: false, duration, life: duration, sideScale });
+    this.burst(x, y - 4, color, 5, -Math.PI / 2);
+    this.shake = Math.max(this.shake, 0.34);
+  }
+
+  fireBeam(level, color, stamp = false, variant = 1, tier = 0, accent = '#fff8ef') {
+    if (!stamp) {
+      this.fireProjection(level, color, variant, tier, accent);
+      return;
+    }
     const { x, y } = this.player;
     const top = Math.min(y, Math.max(0, Math.floor(this.camera) - 16));
     const width = (stamp ? 28 : 17) + Math.min(16, Math.floor(level * 0.8));
@@ -535,19 +848,38 @@ export default class Main {
     for (const { at, wall, enemy } of contacts) {
       if (wall) {
         this.hitWall(wall, damage, x, at, -Math.PI / 2);
-        pulses.push({ x, y: at });
+        pulses.push({ x, y: at, kind: wall.hp > 0 ? 'stop' : 'break' });
         if (wall.hp > 0) {
           end = at;
           break;
         }
       } else {
         this.hitEnemy(enemy, damage, -Math.PI / 2, 33 + Math.min(12, level) * 8, (stamp ? 0.42 : 0.10) + Math.min(0.33, level * 0.028), color);
-        pulses.push({ x: enemy.x, y: at });
+        pulses.push({ x: enemy.x, y: at, kind: 'enemy' });
       }
     }
-    this.beams.push({ x, y, end, width, color, pulses, stamp, life: 0.22 });
+    this.beams.push({ x, y, end, width, color, accent, tier, pulses, stamp, life: 0.22 });
     this.burst(x, y - 4, color, 14 + Math.min(level, 12), -Math.PI / 2);
     this.shake = Math.max(this.shake, 0.9 + Math.min(level, 12) * 0.11);
+  }
+
+  stapleImpact(bullet, target, wall) {
+    if (bullet.level < 50) return;
+
+    this.stapleMarks.push({
+      kind: 'blast', x: bullet.x, y: bullet.y, color: bullet.color, accent: bullet.accent,
+      tier: bullet.tier, life: 0.25, maxLife: 0.25,
+    });
+    this.shake = Math.max(this.shake, 1.4 + (bullet.tier - 5) * 0.15);
+    this.burst(bullet.x, bullet.y, bullet.color, 12 + bullet.tier, -Math.PI / 2);
+    const origin = { x: bullet.x, y: bullet.y + (wall ? 3 : 0) };
+    const radius = 17 + (bullet.tier - 5) * 2;
+    for (const enemy of this.enemies) {
+      if (enemy === target || !enemy.active || !enemy.hp || distance(origin, enemy) > radius ||
+          !this.clearLine(origin, enemy)) continue;
+      const angle = Math.atan2(enemy.y - origin.y, enemy.x - origin.x);
+      this.hitEnemy(enemy, Math.max(1, Math.round(bullet.damage * 0.25)), angle, 62, 0.15);
+    }
   }
 
   updateBullets(dt) {
@@ -564,6 +896,16 @@ export default class Main {
         const wall = this.wallAt(b.x, b.y);
         if (wall) {
           this.hitWall(wall, b.damage, b.x, b.y, -Math.PI / 2);
+          if (wall.hp === 0 && b.passes > 0) {
+            b.passes--;
+            b.pierces++;
+            this.stapleMarks.push({
+              kind: 'pierce', x: b.x, y: b.y, color: b.color, accent: b.accent,
+              tier: b.tier, life: 0.21, maxLife: 0.21,
+            });
+            continue;
+          }
+          this.stapleImpact(b, wall, true);
           b.remaining = 0;
           break;
         }
@@ -571,6 +913,7 @@ export default class Main {
           Math.abs(b.y - e.y) < (e.kind === 2 ? 8 : 6) && Math.abs(b.x - e.x) < (e.kind === 2 ? 9 : 6) + b.halfWidth && this.clearLine(b, e));
         if (enemy) {
           this.hitEnemy(enemy, b.damage, -Math.PI / 2, b.force, b.stun);
+          this.stapleImpact(b, enemy, false);
           b.remaining = 0;
         }
       }
@@ -673,9 +1016,28 @@ export default class Main {
     }
   }
 
+  projectBossPaper(boss, double) {
+    const angle = Math.atan2(this.player.y - boss.y, this.player.x - boss.x);
+    const { tier, color, accent } = weaponEffect('shred', boss.weaponLevel);
+    const group = { hit: false };
+    for (const [index, offset] of (double ? [-0.23, 0.23] : [0]).entries()) {
+      const direction = angle + offset;
+      this.paperWaves.push(makePaperWave({
+        x: boss.x + Math.cos(direction) * 9, y: boss.y + Math.sin(direction) * 9,
+        angle: direction, reach: Math.min(this.height * 0.96, boss.weak ? 248 : 348),
+        spread: boss.weak ? 0.38 : 0.49, duration: 0.65, delay: 0.82 + index * 0.88,
+        owner: boss, group, tier, color, accent,
+      }));
+    }
+  }
+
   executeBossAction(boss, action) {
     if (action === 'summon') {
       this.summonCrew(boss);
+      return;
+    }
+    if (action === 'paper' || action === 'paperDouble') {
+      this.projectBossPaper(boss, action === 'paperDouble');
       return;
     }
     if (action === 'beam' || action === 'fan') {
@@ -715,7 +1077,8 @@ export default class Main {
     }
     if (boss.action) {
       this.executeBossAction(boss, boss.action);
-      const attackTime = boss.action === 'sweep' ? 1.72 : boss.action === 'stamp' ? 1.29
+      const attackTime = boss.action === 'paperDouble' ? 2.35 : boss.action === 'paper' ? 1.47
+        : boss.action === 'sweep' ? 1.72 : boss.action === 'stamp' ? 1.29
         : boss.action === 'fan' ? 1.6 : boss.action === 'beam' ? 1.1 : 0.42;
       boss.delay = attackTime + (boss.weak ? 1.65 : boss.hp <= boss.maxHp / 2 ? 0.65 : 0.88);
       boss.action = null;
@@ -724,17 +1087,19 @@ export default class Main {
       return;
     }
     const profile = bossProfiles[boss.style];
-    const primary = { beam: 'beam', shred: 'sweep', stamp: 'stamp', staple: 'sweep' }[boss.weapon.mode];
+    const primary = { beam: 'beam', shred: 'paper', stamp: 'stamp', staple: 'sweep' }[boss.weapon.mode];
     const angry = !boss.weak && boss.hp <= boss.maxHp / 2;
     const sequence = boss.weak ? primary === 'beam' ? ['beam', 'fan'] : [primary] : angry
-      ? [primary, 'summon', primary, primary === 'beam' ? 'fan' : primary]
+      ? [primary, 'summon', primary, primary === 'beam' ? 'fan' : primary === 'paper' ? 'paperDouble' : primary]
       : [primary, 'summon', primary];
     boss.action = sequence[boss.attack++ % sequence.length];
     if (boss.action === 'summon' && this.enemies.filter(e => e.reinforcement && e.hp > 0).length >= 3) {
       boss.action = primary;
     }
     boss.speech = boss.action === 'summon' ? '把相关的人都拉进来！'
-      : boss.action === 'fan' ? '刚收到一个新需求！' : profile.threat;
+      : boss.action === 'fan' ? '刚收到一个新需求！'
+      : boss.action === 'paperDouble' ? '还有一批，全部粉碎！'
+        : boss.action === 'paper' ? '旧文件全部粉碎！' : profile.threat;
     boss.speechTime = 0.8;
     boss.delay = 0.25;
   }
@@ -753,7 +1118,7 @@ export default class Main {
       } else if (!boss.resolved) {
         boss.resolved = true;
         this.hazards = this.hazards.filter(hazard => hazard.owner !== boss);
-        if (!boss.weak) {
+        if (!boss.weak && !this.demo) {
           this.defeatedBosses.push(boss.index);
           this.saveCheckpoint(this.level + 1, boss);
           this.collectionCount = Math.max(this.collectionCount, boss.index + 1);
@@ -838,7 +1203,7 @@ export default class Main {
       !e.boss && e.y < this.camera + this.height).length;
     this.spawnGate = Math.max(0, this.spawnGate - dt);
     for (const e of this.enemies) {
-      if (e.boss && !e.weak) continue;
+      if (e.boss && !e.weak && !e.demoTarget) continue;
       e.burn = Math.max(0, (e.burn || 0) - dt);
       if (!e.hp) continue;
       if (this.camera === 0 && e.active && !e.boss && !e.arrival && e.y > this.height + 8) {
@@ -943,6 +1308,7 @@ export default class Main {
           if (this.boss && !this.boss.hp) this.saveCheckpoint(this.level + 1);
           this.level++;
           this.loadFloor();
+          this.saveStory();
           return;
         }
         this.newWeapon = null;
@@ -957,6 +1323,7 @@ export default class Main {
           wx.setStorageSync?.('commute-collection', this.collectionCount);
         }
         this.mode = 'upgrade';
+        this.saveStory();
       }
       return;
     }
@@ -989,8 +1356,12 @@ export default class Main {
     this.cooldown -= dt;
     if (this.cooldown <= 0 && dt > 0) this.shoot();
     this.updateBullets(dt);
+    for (const mark of this.stapleMarks) mark.life -= dt;
+    this.stapleMarks = this.stapleMarks.filter(mark => mark.life > 0);
     this.updateBoss(dt);
+    this.updatePaperWaves(dt);
     this.updateHazards(dt);
+    this.combatAudio.flushImpacts();
     this.updateCrew(dt);
     for (const b of this.solids) if (b.flash > 0) b.flash -= dt;
     for (const effect of this.impacts) effect.life -= dt;
@@ -1008,9 +1379,12 @@ export default class Main {
       }
     }
     this.particles = this.particles.filter(q => q.life > 0);
-    if (this.hp <= 0) {
+    if (this.demo && (this.hp <= 0 || this.liftReady)) {
+      this.finishDemo(this.hp <= 0 ? 'Demo 结束' : 'Demo 清场完成');
+    } else if (this.hp <= 0) {
       this.mode = 'over';
       this.touch = null;
+      this.saveStory();
     } else if (this.liftReady && Math.abs(p.x - this.elevator.x) <= 24 &&
         Math.abs(p.y - this.elevator.y) <= 15) {
       this.best = this.level;
@@ -1018,6 +1392,7 @@ export default class Main {
       this.liftLeg = 'entry';
       this.liftTime = LIFT_DURATION;
       this.touch = null;
+      this.saveStory();
     }
   }
 }
