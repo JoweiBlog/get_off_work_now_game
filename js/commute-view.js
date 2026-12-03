@@ -377,6 +377,48 @@ export function paint(g) {
     }
     spiral(true);
 
+    if (main) {
+      const rainbow = beam.tier >= 7;
+      const sparksPerLane = beam.tier >= 5 ? 2 : 1;
+      c.save();
+      for (const [index, lane] of beam.lanes.entries()) {
+        if (lane.main) continue;
+        const direction = Math.sign(lane.x - main.x);
+        const gap = Math.abs(lane.x - main.x);
+        const top = Math.max(main.end, lane.end);
+        const bottom = Math.min(main.y, lane.y);
+        const span = bottom - top;
+        if (gap < 3 || span < 12) continue;
+
+        for (let i = 0; i < sparksPerLane; i++) {
+          // Keep each spark's starting point stable for the lifetime of the shot.
+          const seed = (index * 0.381966 + i * 0.47 + span * 0.017) % 1;
+          const y = bottom - span * (0.16 + seed * 0.64) -
+            elapsed * (44 + beam.tier * 5 + i * 18);
+          if (y < top + 3 || y > bottom - 2) continue;
+          const color = rainbow ? colors[(lane.tint + i) % colors.length] : '#91d9ff';
+          const x = lane.x + direction * (1 + elapsed * 5);
+          const length = Math.min(3 + beam.tier * 0.4 + i, bottom - y);
+          c.globalAlpha = fade * (0.48 + rise * 0.38);
+          rect(x, y, 1, length, color);
+          if (beam.tier >= 5 && y + length + 3 < bottom) {
+            rect(x + direction, y + length + 2, 1, 1, color);
+          }
+
+          // Short pulses between the beams echo the Boss's laser core and halo.
+          if (i === 0 && gap >= 5) {
+            const pulseX = Math.round((main.x + lane.x) / 2);
+            const pulseLength = Math.min(7 + beam.tier, bottom - y);
+            c.globalAlpha = fade * 0.30;
+            rect(pulseX - 1, y, 3, pulseLength, color);
+            c.globalAlpha = fade * (0.52 + rise * 0.20);
+            rect(pulseX, y + 1, 1, Math.max(1, pulseLength - 2), color);
+          }
+        }
+      }
+      c.restore();
+    }
+
     if (elapsed >= 0.16) return;
     c.save();
     c.globalAlpha = Math.max(0, 1 - elapsed / 0.16) * 0.72;
