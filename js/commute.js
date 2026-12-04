@@ -1,5 +1,6 @@
 import { CombatAudio } from './combat-audio.js';
 import { makePaperWave, paperContact } from './paper-wave.js';
+import { flameDemoIndex, flameWeapon, fireFlame, updateFlames } from './flame-fan.js';
 import { MAX_WEAPON_LEVEL, bossIndexAt, bossProfiles, makeDemoCrew, makeEncounter, projectionCooldown, projectionLanes, seededRandom, upgradeCost, weaponEffect, weaponFor } from './balance.js';
 import { WIDTH, FLOOR, office, materials } from './office.js';
 import { paint } from './commute-view.js';
@@ -262,6 +263,8 @@ export default class Main {
     this.configTouch = null;
     this.hazards = [];
     this.paperWaves = [];
+    this.flameFans = [];
+    this.scorches = new Map();
     this.stagedCrew = [];
     this.newWeapon = null;
     this.heatGain = 0;
@@ -676,7 +679,12 @@ export default class Main {
     const p = this.player;
     const type = this.weapon;
     const level = this.upgrades[type];
-    const weapon = weaponFor(type);
+    const weapon = this.demo && type === flameDemoIndex ? flameWeapon : weaponFor(type);
+    if (weapon.mode === 'flame') {
+      fireFlame(this, level);
+      this.combatAudio.play('fire-heavy');
+      return;
+    }
     const variant = weapon.variant || 1;
     const stamp = weapon.mode === 'stamp';
     const { tier, color, accent } = weaponEffect(weapon.mode, level);
@@ -1356,6 +1364,7 @@ export default class Main {
     this.cooldown -= dt;
     if (this.cooldown <= 0 && dt > 0) this.shoot();
     this.updateBullets(dt);
+    updateFlames(this, dt);
     for (const mark of this.stapleMarks) mark.life -= dt;
     this.stapleMarks = this.stapleMarks.filter(mark => mark.life > 0);
     this.updateBoss(dt);

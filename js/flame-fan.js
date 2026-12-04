@@ -1,0 +1,286 @@
+import { WIDTH } from './office.js';
+
+export const flameDemoIndex = 4;
+export const flameWeapon = { name: '喷火枪', mode: 'flame', accent: '#ff9b57' };
+
+const tiers = [
+  // Reach as a fraction of screen height, half-angle, ignition duration, cooldown.
+  [0.16, 29, 0.90, 0.76],
+  [0.20, 29, 0.90, 0.76],
+  [0.20, 32, 0.90, 0.76],
+  [0.24, 32, 1.20, 0.76],
+  [0.24, 32, 1.20, 0.76],
+  [0.28, 32, 1.20, 0.66],
+  [0.28, 35, 1.20, 0.66],
+  [0.31, 35, 1.50, 0.66],
+  [1 / 3, 36, 1.50, 0.61],
+  [1 / 3, 36, 1.50, 0.61],
+];
+const purpleMix = [0, 0, 0.16, 0.16, 0.37, 0.37, 0.60, 0.60, 0.60, 0.78];
+const arcSparks = [0, 0, 0, 0, 0, 0, 0, 9, 15, 21];
+const tick = 0.30;
+const expansionTime = 0.18;
+const fogStart = 0.10;
+const fogLife = 0.54;
+const fanLife = fogStart + fogLife;
+
+function makeJetParticles(tier) {
+  const particles = [];
+  for (const [kind, count] of [['smoke', 18], ['flame', 96 + tier * 3], ['ember', 32]]) {
+    for (let i = 0; i < count; i++) {
+      const side = Math.random() * 2 - 1;
+      particles.push({
+        kind, side: side * (0.45 + 0.55 * Math.abs(side)),
+        delay: i / count * 0.12 + Math.random() * 0.012,
+        life: 0.16 + Math.random() * 0.10,
+        speed: 4.5 + Math.random() * 7.5,
+        size: 0.65 + Math.random() * 0.62,
+        spin: Math.random() * Math.PI * 2,
+        purple: Math.random() < purpleMix[tier],
+      });
+    }
+  }
+  return particles;
+}
+
+function makeEdgeClouds() {
+  return Array.from({ length: 15 }, (_, i) => {
+    const rim = i < 11;
+    return {
+      rim,
+      side: rim ? i / 5 - 1 : i % 2 ? -1 : 1,
+      anchor: rim ? 0.83 + Math.random() * 0.13 : 0.40 + Math.floor((i - 11) / 2) * 0.17,
+      delay: Math.random() * 0.08,
+      spin: Math.random() * Math.PI * 2,
+      turn: i % 2 ? 1 : -1,
+      scale: 0.75 + Math.random() * 0.55,
+    };
+  });
+}
+
+export function flameStats(level, height) {
+  const tier = Math.floor(level / 10);
+  const [reach, halfAngle, burnTime, cooldown] = tiers[tier];
+  return {
+    tier, reach: height * reach, spread: halfAngle * Math.PI / 180, burnTime, cooldown,
+    damage: 12 + level * 3,
+    burnDamage: 3 + Math.floor(level * 0.63),
+    propScale: tier >= 4 ? 1.3 : 0.8,
+  };
+}
+
+export function fireFlame(game, level) {
+  const stats = flameStats(level, game.height);
+  game.cooldown = stats.cooldown;
+  game.flameFans.push({
+    ...stats, x: game.player.x, y: game.player.y, age: 0, hits: new Set(), rays: [],
+    particles: makeJetParticles(stats.tier),
+    edgeClouds: makeEdgeClouds(),
+  });
+}
+
+function ignite(game, fan, target, wall, x, y, angle) {
+  const previous = game.scorches.get(target);
+  const scale = wall ? fan.propScale : 1;
+  game.scorches.set(target, {
+    wall, x, y, angle, remaining: fan.burnTime, nextTick: previous?.nextTick ?? tick,
+    damage: Math.max(previous?.damage ?? 0, Math.round(fan.burnDamage * scale)),
+    purple: purpleMix[fan.tier],
+  });
+  const damage = Math.round(fan.damage * scale);
+  if (wall) game.hitWall(target, damage, x, y, angle);
+  else game.hitEnemy(target, damage, angle, 15, 0.06);
+}
+
+export function updateFlames(game, dt) {
+  if (dt <= 0) return;
+  for (const [target, scorch] of game.scorches) {
+    scorch.nextTick -= Math.min(dt, scorch.remaining);
+    scorch.remaining -= dt;
+    const { wall, x, y, angle, damage } = scorch;
+    while (scorch.nextTick <= 1e-8 && target.hp > 0) {
+      scorch.nextTick += tick;
+      if (wall) game.hitWall(target, damage, x, y, angle);
+      else game.hitEnemy(target, damage, angle, 0, 0);
+    }
+    if (scorch.remaining <= 1e-8) game.scorches.delete(target);
+  }
+  for (const fan of game.flameFans) {
+    if (fan.age >= expansionTime) {
+      fan.age += dt;
+      continue;
+    }
+    fan.age += dt;
+    const reach = fan.reach * Math.min(1, fan.age / expansionTime);
+    const contacts = new Map();
+    const collect = (target, wall, x, y) => {
+      if (!target.hp || fan.hits.has(target) || contacts.has(target)) return;
+      const dx = x - fan.x;
+      const dy = fan.y - y;
+      const angle = Math.atan2(dx, dy);
+      if (Math.hypot(dx, dy) > reach || Math.abs(angle) > fan.spread + 1e-8 ||
+          !game.clearLine(fan, { x, y }, wall ? target : undefined)) return;
+      contacts.set(target, { wall, x, y, angle: angle - Math.PI / 2 });
+    };
+    fan.rays = Array.from({ length: 33 }, (_, i) => {
+      const angle = fan.spread * (i / 16 - 1);
+      const dx = Math.sin(angle);
+      const dy = -Math.cos(angle);
+      const clip = (distance) => ({ dx, dy, distance });
+      for (let distance = 2; distance <= reach; distance += 2) {
+        const x = fan.x + dx * distance;
+        const y = fan.y + dy * distance;
+        if (x < 0 || x > WIDTH || y < 0) return clip(distance - 2);
+        const wall = game.wallAt(x, y);
+        if (!wall) continue;
+        collect(wall, true, x, y);
+        return clip(distance);
+      }
+      return clip(reach);
+    });
+    for (const target of game.enemies) {
+      if (target.active) collect(target, false, target.x, target.y);
+    }
+    for (const [target, { wall, x, y, angle }] of contacts) {
+      fan.hits.add(target);
+      ignite(game, fan, target, wall, x, y, angle);
+    }
+  }
+  game.flameFans = game.flameFans.filter(fan => fan.age < fanLife);
+}
+
+function drawJet(c, fan) {
+  if (!fan.rays.length) return;
+  for (const particle of fan.particles) {
+    const smoke = particle.kind === 'smoke';
+    const elapsed = fan.age - particle.delay - (smoke ? 0.065 : 0);
+    const progress = elapsed / particle.life;
+    if (progress <= 0 || progress >= 1) continue;
+    const travel = 1 - Math.exp(-particle.speed * elapsed);
+    const drift = Math.sin(particle.spin + elapsed * 24) * travel * 0.24;
+    const side = Math.max(-1, Math.min(1, particle.side * (0.26 + travel) + drift));
+    const ray = fan.rays[Math.round((side + 1) * (fan.rays.length - 1) / 2)];
+    const requestedDistance = fan.reach * travel * (smoke ? 1.18 : 1.20);
+    const distance = Math.min(ray.distance, requestedDistance);
+    const x = fan.x + ray.dx * distance;
+    const y = fan.y + ray.dy * distance;
+    const fade = Math.min(1, progress * 12) * (1 - progress);
+    const opacity = fade * (requestedDistance > ray.distance + 4 ? 0.65 : 1);
+    if (particle.kind === 'ember') {
+      const color = particle.purple ? '239,192,255' : '255,214,134';
+      c.strokeStyle = `rgba(${color},${opacity * 0.98})`;
+      c.lineWidth = particle.size;
+      c.beginPath();
+      c.moveTo(x, y);
+      c.lineTo(x - ray.dx * 7 * opacity, y - ray.dy * 7 * opacity);
+      c.stroke();
+      continue;
+    }
+    const size = particle.size * (smoke ? 5 + progress * 13 : 2 + travel * 11 + progress * 4);
+    const glow = c.createRadialGradient(x - size * 0.18, y + size * 0.16, 0, x, y, size);
+    if (smoke) {
+      glow.addColorStop(0, `rgba(101,86,82,${opacity * 0.62})`);
+      glow.addColorStop(1, 'rgba(68,62,64,0)');
+    } else if (particle.purple) {
+      const hot = travel < 0.39;
+      glow.addColorStop(0, `rgba(${hot ? '250,230,255' : '206,128,255'},${opacity * 0.96})`);
+      glow.addColorStop(0.45, `rgba(${hot ? '196,107,255' : '142,49,237'},${opacity * 0.77})`);
+      glow.addColorStop(1, 'rgba(105,24,197,0)');
+    } else {
+      const hot = travel < 0.39;
+      glow.addColorStop(0, `rgba(${hot ? '255,247,185' : '255,189,66'},${opacity * 0.94})`);
+      glow.addColorStop(0.45, `rgba(${hot ? '255,165,45' : '245,87,18'},${opacity * 0.66})`);
+      glow.addColorStop(1, 'rgba(206,48,12,0)');
+    }
+    c.fillStyle = glow;
+    c.fillRect(x - size, y - size, 2 * size, 2 * size);
+  }
+}
+
+function drawArcSparks(c, fan) {
+  const count = arcSparks[fan.tier];
+  const time = fan.age - 0.10;
+  if (!count || !fan.rays.length || time <= 0 || time >= 0.28) return;
+  for (let i = 0; i < count; i++) {
+    const phase = (time * (8 + i % 4) + i * 0.618) % 1;
+    if (phase > 0.43) continue;
+    const index = Math.round(i * (fan.rays.length - 1) / (count - 1));
+    const ray = fan.rays[index];
+    if (ray.distance < fan.reach * 0.65) continue;
+    const length = 3 + i % 4 * 1.4;
+    const distance = ray.distance - length * 0.35;
+    const x = fan.x + ray.dx * distance;
+    const y = fan.y + ray.dy * distance;
+    const opacity = (1 - time / 0.28) * (1 - phase / 0.43);
+    c.strokeStyle = `rgba(${i % 3 ? '255,203,126' : '238,197,255'},${opacity})`;
+    c.lineWidth = 1.2;
+    c.beginPath();
+    c.moveTo(x, y);
+    c.lineTo(x + ray.dx * length * 0.55 - ray.dy * 2, y + ray.dy * length * 0.55 + ray.dx * 2);
+    c.lineTo(x + ray.dx * length, y + ray.dy * length);
+    c.moveTo(x, y);
+    c.lineTo(x + ray.dx * length * 0.45 + ray.dy * 2.5, y + ray.dy * length * 0.45 - ray.dx * 2.5);
+    c.stroke();
+  }
+}
+
+export function drawFlameFog(c, fans) {
+  c.save();
+  for (const fan of fans) {
+    if (!fan.rays.length) continue;
+    for (const cloud of fan.edgeClouds) {
+      const progress = (fan.age - fogStart - cloud.delay) / (fogLife - cloud.delay);
+      if (progress <= 0 || progress >= 1) continue;
+      const ray = fan.rays[Math.round((cloud.side + 1) * (fan.rays.length - 1) / 2)];
+      const blocked = ray.distance < fan.reach - 2;
+      const wingScale = cloud.rim ? 1 - Math.abs(cloud.side) * 0.44 : 0.49;
+      const drift = (blocked ? 2 : 13) * progress * wingScale;
+      const distance = ray.distance * cloud.anchor + drift;
+      const x = fan.x + ray.dx * distance + cloud.side * progress * 4;
+      const y = fan.y + ray.dy * distance - progress * 3;
+      const size = cloud.scale * (5 + progress * 22) * wingScale;
+      const opacity = Math.min(1, progress * 7) * (1 - progress) ** 1.4 * (0.45 + 0.55 * wingScale);
+      for (let lobe = 0; lobe < 3; lobe++) {
+        const angle = cloud.spin + progress * 6.5 * cloud.turn + lobe * 2.094;
+        const radius = size * (1 - lobe * 0.16);
+        const px = x + Math.cos(angle) * size * 0.59;
+        const py = y + Math.sin(angle) * size * 0.44;
+        const mist = c.createRadialGradient(px - radius * 0.2, py - radius * 0.24, 0, px, py, radius);
+        mist.addColorStop(0, `rgba(194,177,160,${opacity * 0.66})`);
+        mist.addColorStop(0.48, `rgba(149,133,125,${opacity * 0.49})`);
+        mist.addColorStop(1, 'rgba(101,94,95,0)');
+        c.fillStyle = mist;
+        c.fillRect(px - radius, py - radius, radius * 2, radius * 2);
+      }
+    }
+  }
+  c.restore();
+}
+
+export function drawFlameSparks(c, fans) {
+  c.save();
+  for (const fan of fans) drawArcSparks(c, fan);
+  c.restore();
+}
+
+export function drawFlames(c, fans, scorches, time) {
+  c.save();
+  for (const fan of fans) drawJet(c, fan);
+  for (const [target, scorch] of scorches) {
+    const x = scorch.wall ? scorch.x : target.x;
+    const y = scorch.wall ? scorch.y : target.y;
+    const fade = Math.min(1, scorch.remaining / 0.35);
+    c.fillStyle = `rgba(59,30,25,${fade * 0.58})`;
+    c.fillRect(x - 5, y - 2, 10, 4);
+    for (let i = 0; i < 6; i++) {
+      const rise = (time * 18 + i * 3.7) % 18;
+      const px = x + Math.sin(i * 2.2 + time * 8) * (3 + rise / 5);
+      c.fillStyle = i / 6 < scorch.purple
+        ? `rgba(208,124,255,${fade * (1 - rise / 20)})` : i % 2
+        ? `rgba(255,113,37,${fade * (1 - rise / 20)})`
+        : `rgba(255,208,103,${fade * (1 - rise / 20)})`;
+      c.fillRect(px, y - rise, 2, 3);
+    }
+  }
+  c.restore();
+}

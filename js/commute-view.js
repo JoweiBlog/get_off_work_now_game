@@ -1,4 +1,5 @@
 import { paperShapes } from './paper-wave.js';
+import { flameDemoIndex, flameWeapon, drawFlames, drawFlameFog, drawFlameSparks } from './flame-fan.js';
 import { MAX_WEAPON_LEVEL, bossIndexAt, bossProfiles, crewNames, upgradeCost, weaponFor } from './balance.js';
 import { drawReferenceFloor, drawReferenceProp, drawReferenceActor, drawReferenceElevator } from './office-art.js';
 import { WIDTH, FLOOR, materials } from './office.js';
@@ -16,6 +17,7 @@ const weaponIcons = {
   beam: ['.11111..', '112211..', '11212111', '111111..', '.1..1...'],
   shred: ['.111111.', '11222211', '11111111', '.1.1.1..', '.2.2.2..'],
   stamp: ['...11...', '..1221..', '..1111..', '.111111.', '11111111'],
+  flame: ['...1....', '..11.1..', '.11211..', '1122211.', '.11111..'],
 };
 
 export function paint(g) {
@@ -205,6 +207,8 @@ export function paint(g) {
     }
     if (e.stun > 0.09) rect(e.x - 1, e.y - 9, 3, 2, GOLD);
   }
+
+  drawFlames(c, g.flameFans, g.scorches, time);
 
   for (const wave of g.paperWaves) {
     if (wave.owner && wave.owner.hp <= 0) continue;
@@ -533,6 +537,8 @@ export function paint(g) {
       if (q.shape === 'chunk' && q.size > 2) rect(q.x, y, q.size, 1, '#e4edff');
     }
   }
+  drawFlameFog(c, g.flameFans);
+  drawFlameSparks(c, g.flameFans);
   drawReferenceActor(c, g.player, g, true);
   for (const e of g.enemies) {
     if (!e.active || !e.hp || e.speechTime <= 0 || !e.speech || !visible(e.y)) continue;
@@ -607,7 +613,7 @@ export function paint(g) {
         const index = setup.page * demoWeaponPageSize + slot;
         const x = slot % 2 ? 98 : 16;
         const y = list + Math.floor(slot / 2) * 38;
-        const weapon = weaponFor(index);
+        const weapon = index === flameDemoIndex ? flameWeapon : weaponFor(index);
         const selected = setup.weapons.includes(index);
         soft(x, y, 78, 34, 2, selected ? '#345c5d' : '#23333f');
         if (selected) rect(x + 1, y + 3, 2, 28, '#a5dbbe');
@@ -688,7 +694,7 @@ export function paint(g) {
     rect(0, bottom - 82, WIDTH, h - bottom + 82, lowerShade);
     for (const [offset, index] of g.equipped.entries()) {
       const slot = weaponSlots[offset];
-      const weapon = weaponFor(index);
+      const weapon = g.demo && index === flameDemoIndex ? flameWeapon : weaponFor(index);
       const active = g.weapon === index;
       const x = slot.x;
       const y = bottom - slot.offset;
