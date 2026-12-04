@@ -5,12 +5,13 @@ const volume = {
 
 export class CombatAudio {
   constructor() {
+    this.enabled = true;
     this.voices = new Map();
     this.impacts = new Map();
   }
 
   play(sound, gain = 1) {
-    if (!wx.createInnerAudioContext) return;
+    if (!this.enabled || !wx.createInnerAudioContext) return;
     const now = Date.now();
     let group = this.voices.get(sound);
     if (!group) {

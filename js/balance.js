@@ -1,41 +1,52 @@
+import { flameWeapon } from './flame-fan.js';
+import { electricWeapon } from './electric-arc.js';
+
 export const FIRST_BOSS_HP = 2800;
 export const MAX_WEAPON_LEVEL = 99;
+export const STORY_WEAPON_LIMIT = 30;
 
 export const bossProfiles = [
-  { name: '产品经理', hp: FIRST_BOSS_HP, line: '需求还没定！', threat: '紧急需求', damage: 14 },
-  { name: '行政总监', hp: 5010, line: '盖完章才能走！', threat: '行政盖章', damage: 17 },
-  { name: '演播总监', hp: 5410, line: '灯光组，准备！', threat: '追光扫射', damage: 20 },
+  { name: '投影产品经理', floor: 3, hp: FIRST_BOSS_HP, line: '需求还没定！', threat: '需求投影', attack: 'beam' },
+  { name: '烈焰行政总监', floor: 9, hp: 12000, weakHp: 2255, line: '加班申请还没批！', threat: '火速整改', attack: 'flame' },
+  { name: '电弧运维主管', floor: 15, hp: 23700, weakHp: 2435, line: '故障还没排完！', threat: '紧急放电', attack: 'electric' },
 ];
+export const FINAL_FLOOR = bossProfiles[bossProfiles.length - 1].floor;
+export const WEAPON_COUNT = 4;
 
-export function bossFloorFor(index) {
-  return index * (index + 5) / 2;
+export function chapterAt(floor) {
+  const index = bossProfiles.findIndex(profile => floor <= profile.floor);
+  return index < 0 ? bossProfiles.length : index + 1;
 }
 
 export function bossIndexAt(floor) {
-  const index = Math.round((Math.sqrt(25 + 8 * floor) - 5) / 2);
-  return index > 0 && bossFloorFor(index) === floor ? index : 0;
+  return bossProfiles.findIndex(profile => profile.floor === floor) + 1;
 }
 
+const formalBossReward = floor => bossIndexAt(floor) ? 45 + floor * 2 : 0;
+
 export function floorBudget(floor) {
-  if (floor === 1) return 100;
-  if (floor === 2) return 150;
-  const n = floor - 3;
-  return 300 + 90 * n + 10 * n * n;
+  return 3 * floorEnemyCount(floor) + formalBossReward(floor);
 }
 
 export function upgradeCost(level) {
-  const budget = floorBudget(level);
-  return budget - Math.floor(budget / 5) +
-    (level > 1 ? Math.floor(floorBudget(level - 1) / 5) : 0);
+  return 18 + 4 * (level - 1);
+}
+
+export function storyWeaponLimit(floor) {
+  return Math.min(STORY_WEAPON_LIMIT, floor >= FINAL_FLOOR - 1 ? STORY_WEAPON_LIMIT : 1 + floor * 2);
 }
 
 export const crewNames = ['普通员工 · 蓝灰', '快速员工', '大型员工', '普通员工 · 灰绿', '普通员工 · 暗红'];
 
 const crewStats = [
-  { hp: 8, speed: 23, weight: 10 }, { hp: 8, speed: 33, weight: 13 },
-  { hp: 24, speed: 18, weight: 26 }, { hp: 8, speed: 23, weight: 10 },
-  { hp: 8, speed: 23, weight: 10 },
+  { hp: 2, speed: 23, weight: 10 }, { hp: 2, speed: 33, weight: 13 },
+  { hp: 4, speed: 18, weight: 21 }, { hp: 2, speed: 23, weight: 10 },
+  { hp: 2, speed: 23, weight: 10 },
 ];
+
+export function crewHealth(kind) {
+  return crewStats[kind].hp;
+}
 
 export function seededRandom(seed) {
   return () => {
@@ -45,7 +56,7 @@ export function seededRandom(seed) {
 }
 
 export function floorEnemyCount(level) {
-  return 24 + (level - 1) * 2;
+  return 30 + (level - 1) * 3;
 }
 
 export function makeEncounter(level, seed, defeated) {
@@ -54,8 +65,8 @@ export function makeEncounter(level, seed, defeated) {
   const bossIndex = bossIndexAt(level);
   const weakIndex = !bossIndex && defeated.length && random() < 0.25 ? pick(defeated) : 0;
   const budget = floorBudget(level);
-  const bossReward = bossIndex ? Math.round(budget * 0.35) : 0;
-  const weakReward = weakIndex ? Math.round(budget * 0.15) : 0;
+  const bossReward = formalBossReward(level);
+  const weakReward = weakIndex ? Math.round(budget * 0.10) : 0;
   const enemies = [];
   const totalEnemies = floorEnemyCount(level);
   let remainingCrew = totalEnemies - Number(Boolean(bossIndex || weakIndex));
@@ -112,22 +123,39 @@ export function makeDemoCrew(encounter, kinds) {
 const coreWeapons = [
   { name: '钉锋', icon: '钉', mode: 'staple', accent: '#ffd489' },
   { name: '投影仪', icon: '光', mode: 'beam', accent: '#b3caff' },
-  { name: '碎纸机', icon: '碎', mode: 'shred', accent: '#a5ffcd' },
-  { name: '盖章机', icon: '印', mode: 'stamp', accent: '#ffa7be' },
+  flameWeapon, electricWeapon,
 ];
 
 export function weaponFor(index) {
-  if (coreWeapons[index]) return coreWeapons[index];
-  const series = 2 + Math.floor((index - 4) / 4);
-  const base = coreWeapons[(index - 4) % 4];
-  return { ...base, name: base.name + '·' + series, variant: series };
+  return coreWeapons[index];
+}
+
+export function migrateWeaponSnapshot(snapshot) {
+  const kept = [];
+  const ids = new Map();
+  let refund = 0;
+  for (let old = 0; old < snapshot.unlockedCount; old++) {
+    if (old >= 2) {
+      refund += snapshot.invested[old] || 0;
+    } else {
+      ids.set(old, kept.length);
+      kept.push(old);
+    }
+  }
+  const equipped = snapshot.equipped.filter(old => ids.has(old)).map(old => ids.get(old));
+  if (!equipped.length) equipped.push(0);
+  const weapon = ids.get(snapshot.weapon);
+  return {
+    ...snapshot, equipped, weapon: equipped.includes(weapon) ? weapon : equipped[0],
+    upgrades: kept.map(old => snapshot.upgrades[old] || 1),
+    invested: kept.map(old => snapshot.invested[old] || 0),
+    unlockedCount: kept.length, heat: snapshot.heat + refund,
+  };
 }
 
 const effectPalettes = {
   staple: ['#ffe6a4', '#ffaf67', '#ff806b', '#ffe270', '#fff9c2', '#f0b1ff', '#9be7ff', '#ff9871', '#fff1a1', '#ffd8ff'],
   beam: ['#9bd5ff', '#9aeaff', '#aeb8ff', '#d5a0ff', '#f49ada', '#85ffe4', '#8fbcff', '#ffaac1', '#dfccff', '#abfff4'],
-  shred: ['#9debc9', '#9cffad', '#72efe4', '#a8d9ff', '#e7ff98', '#ffdb8c', '#98ffea', '#d2b4ff', '#a8ffb4', '#fff0b2'],
-  stamp: ['#ffb0bc', '#ff917f', '#ffb56e', '#ffd37e', '#ff9cf0', '#fcbedf', '#ff8ba4', '#ffe5b8', '#e9a3ff', '#ffdbc7'],
 };
 
 export function weaponEffect(mode, level) {

@@ -1,5 +1,52 @@
 export const WIDTH = 192;
-export const FLOOR = 880;
+const baseFloorLength = 880;
+
+export function crewStations(rooms, solids) {
+  const stations = [];
+  for (const room of rooms) {
+    const seated = room.style === 'meeting';
+    if (!seated && room.style !== 'desks') continue;
+    const limit = seated ? 6 : 2;
+    const furniture = solids.filter(item => item.type === (seated ? 'desk' : 'workstation') &&
+      item.y >= room.y && item.y + item.h <= room.y + room.h);
+    furniture.sort((a, b) => b.w * b.h - a.w * a.h);
+    const group = [];
+    for (const table of furniture) {
+      const faceX = table.x + table.w / 2;
+      const faceY = table.y + table.h / 2;
+      const locations = [];
+      if (seated) {
+        locations.push([table.x - 10, faceY], [table.x + table.w + 10, faceY]);
+        for (const fraction of table.w >= 34 ? [0.23, 0.5, 0.77] : [0.5]) {
+          locations.push([table.x + table.w * fraction, table.y - 10],
+            [table.x + table.w * fraction, table.y + table.h + 10]);
+        }
+      } else {
+        locations.push([faceX, table.y + table.h + 13], [table.x - 10, faceY], [table.x + table.w + 10, faceY]);
+      }
+      for (const [seatX, seatY] of locations) {
+        if (group.length >= limit) break;
+        const count = group.length;
+        const side = seatX < table.x ? -1 : seatX > table.x + table.w ? 1 : 0;
+        for (const offset of [0, 4, 8]) {
+          const x = seatX + side * offset;
+          const y = seatY + (side ? 0 : Math.sign(seatY - faceY) * offset);
+          const near = other => Math.hypot(x - other.x, y - other.y) < 14;
+          if (x < 12 || x > WIDTH - 12 || y < room.y + 9 || y > room.y + room.h - 9 ||
+              solids.some(item => x + 7 > item.x && x - 7 < item.x + item.w &&
+                y + 7 > item.y && y - 7 < item.y + item.h) ||
+              stations.some(near) || group.some(near)) continue;
+          group.push({ x, y, faceX, faceY, seated });
+          break;
+        }
+        if (!seated && group.length > count) break;
+      }
+      if (group.length >= limit) break;
+    }
+    stations.push(...group);
+  }
+  return stations;
+}
 
 export const materials = {
   sofa: { hp: 18, color: '#585268', top: '#9a8da6' },
@@ -27,16 +74,20 @@ export const materials = {
 export function office(level, random = Math.random, demo = false) {
   const solids = [];
   const rooms = [];
+  const doorways = [];
+  const extraRooms = level < 4 ? [] : level < 10 ? ['pantry'] : ['pantry', 'archive'];
+  const extension = extraRooms.length * 128;
   const mirror = random() < 0.5;
   const xAt = (x, w = 0) => mirror ? WIDTH - x - w : x;
   const int = (min, max) => min + Math.floor(random() * (max - min + 1));
   const choose = values => values[int(0, values.length - 1)];
+  const overlaps = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
   const prop = (x, y, w, h, type, variant = 0) => {
-    // The two outer lanes and first stretch remain walkable without breaking objects.
-    const left = Math.max(18, Math.min(WIDTH - 18 - w, xAt(x, w)));
-    if (y + h > 700 || solids.some(other => left < other.x + other.w && left + w > other.x &&
-        y < other.y + other.h && y + h > other.y)) return false;
-    solids.push({ x: left, y, w, h, type, variant, hp: materials[type].hp });
+    const left = Math.max(22, Math.min(WIDTH - 22 - w, xAt(x, w)));
+    const item = { x: left, y, w, h, type, variant, hp: materials[type].hp };
+    if (y < 62 || y + h > 700 + extension || solids.some(other => overlaps(item, other)) ||
+        doorways.some(door => overlaps(item, door))) return false;
+    solids.push(item);
     return true;
   };
   const zone = (y, h, style) => rooms.push({ x: 8, y, w: 176, h, style });
@@ -50,6 +101,7 @@ export function office(level, random = Math.random, demo = false) {
   const divider = (y, options) => {
     const opening = int(1, 6);
     const row = y + int(-5, 5);
+    doorways.push({ x: xAt(24 + opening * 16, 32), y: row - 10, w: 32, h: 28 });
     for (let i = 0; i < 9; i++) {
       if (i === opening || i === opening + 1 || random() < 0.24) continue;
       prop(24 + i * 16, row, 16, 8, choose(options));
@@ -63,15 +115,15 @@ export function office(level, random = Math.random, demo = false) {
       }
     }
   };
-  zone(576, 166, 'desks');
+  zone(576 + extension, 166, 'desks');
+  divider(649 + extension, ['glass', 'wall', 'glass']);
   // The first row is small. Most obstacles sit beyond it so the opening stays clear.
-  deskRow(choose([24, 112]), int(667, 676), int(1, 2));
-  if (random() < 0.78) deskRow(int(25, 42), int(610, 624), int(2, 3));
-  if (random() < 0.78) deskRow(int(112, 127), int(598, 615), int(1, 2));
-  divider(649, ['glass', 'wall', 'glass']);
-  scatter(int(2, 4), [20, 574, 172, 640], [['copier', 17, 11], ['cooler', 9, 13], ['plant', 12, 13]]);
+  deskRow(choose([24, 112]), int(667, 676) + extension, int(1, 2));
+  if (random() < 0.78) deskRow(int(25, 42), int(610, 624) + extension, int(2, 3));
+  if (random() < 0.78) deskRow(int(112, 127), int(598, 615) + extension, int(1, 2));
+  scatter(int(2, 4), [20, 574 + extension, 172, 640 + extension], [['copier', 17, 11], ['cooler', 9, 13], ['plant', 12, 13]]);
 
-  const roomsToPlace = ['meeting', 'storage', 'activity', 'studio'];
+  const roomsToPlace = ['meeting', 'storage', 'activity', 'studio', ...extraRooms];
   for (let i = roomsToPlace.length - 1; i > 0; i--) {
     const next = int(0, i);
     [roomsToPlace[i], roomsToPlace[next]] = [roomsToPlace[next], roomsToPlace[i]];
@@ -101,6 +153,16 @@ export function office(level, random = Math.random, demo = false) {
       prop(choose([23, 129]), y + int(19, 63), 38, 12, 'sofa');
       scatter(int(4, 7), [20, y + 9, 172, y + 102],
         [['desk', 25, 12], ['chair', 9, 8], ['plant', 13, 12], ['coffee', 12, 13], ['bookshelf', 22, 12]]);
+    } else if (style === 'pantry') {
+      prop(29, y + 26, 30, 14, 'desk');
+      prop(37, y + 40, 12, 13, 'coffee');
+      prop(71, y + 28, 10, 13, 'cooler');
+      scatter(int(3, 5), [22, y + 42, 172, y + 102],
+        [['sofa', 28, 12], ['chair', 9, 8], ['plant', 12, 12], ['desk', 25, 12]]);
+    } else if (style === 'archive') {
+      for (const x of [27, 70, 123]) prop(x, y + int(23, 36), 22, 13, 'bookshelf');
+      scatter(int(3, 5), [22, y + 43, 171, y + 103],
+        [['box', 14, 12], ['cartons', 22, 14], ['metal', 19, 12]]);
     } else {
       deskRow(choose([22, 113]), y + int(28, 63), int(1, 2));
       prop(int(57, 86), y + int(11, 21), 43, 7, 'screen');
@@ -112,10 +174,10 @@ export function office(level, random = Math.random, demo = false) {
   if (demo) {
     // Put a few targets in the first firing lanes and vary the materials deeper in the floor.
     for (const x of [58, 91, 124]) {
-      prop(x, 632, 14, 9, 'box');
-      prop(x, 606, 14, 8, 'glass');
+      prop(x, 632 + extension, 14, 9, 'box');
+      prop(x, 606 + extension, 14, 8, 'glass');
     }
-    scatter(5, [20, 563, 172, 627],
+    scatter(5, [20, 563 + extension, 172, 627 + extension],
       [['workstation', 20, 14], ['desk', 24, 12], ['glass', 14, 8], ['chair', 9, 8]]);
     for (const room of rooms) {
       if (room.style === 'desks') continue;
@@ -126,7 +188,7 @@ export function office(level, random = Math.random, demo = false) {
 
   for (const item of [...solids, ...rooms]) item.y += 48;
   return {
-    solids, rooms, start: { x: 96, y: 843 },
+    solids, rooms, floorLength: baseFloorLength + extension, start: { x: 96, y: 843 + extension },
     elevator: { x: 96, y: 88 },
   };
 }

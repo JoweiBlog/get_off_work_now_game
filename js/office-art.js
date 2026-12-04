@@ -3,18 +3,18 @@ import './reference-office/util.js';
 import './reference-office/config.js';
 import './reference-office/pixel.js';
 
-import { WIDTH, FLOOR } from './office.js';
+import { WIDTH } from './office.js';
 
 const root = typeof GameGlobal !== 'undefined' ? GameGlobal : globalThis;
 const { Pixel, C } = root.GAME;
 const tile = C.TILE;
-const floorTypes = { desks: 0, meeting: 2, storage: 1, activity: 3, studio: 0 };
+const floorTypes = { desks: 0, meeting: 2, storage: 1, activity: 3, studio: 0, pantry: 3, archive: 1 };
 const floorCache = new WeakMap();
 
-function floorFor(rooms) {
+function floorFor(rooms, floorLength) {
   if (floorCache.has(rooms)) return floorCache.get(rooms);
   const w = Math.ceil(WIDTH / tile);
-  const h = Math.ceil(FLOOR / tile);
+  const h = Math.ceil(floorLength / tile);
   const floor = new Uint8Array(w * h).fill(1);
   for (let row = 0; row < h; row++) {
     for (let col = 0; col < w; col++) {
@@ -29,8 +29,8 @@ function floorFor(rooms) {
   return map;
 }
 
-export function drawReferenceFloor(ctx, rooms, camera, height) {
-  const map = floorFor(rooms);
+export function drawReferenceFloor(ctx, rooms, camera, height, floorLength) {
+  const map = floorFor(rooms, floorLength);
   const first = Math.max(0, Math.floor((camera - 8) / tile));
   const last = Math.min(map.h, Math.ceil((camera + height + 8) / tile));
   for (let row = first; row < last; row++) {
@@ -123,8 +123,8 @@ function facing(dx, dy) {
 
 export function drawReferenceActor(ctx, actor, game, isPlayer, showRing = true) {
   const time = game.last / 1000;
-  const dx = isPlayer ? Math.cos(actor.angle) : (actor.arrival?.x ?? game.player.x) - actor.x;
-  const dy = isPlayer ? Math.sin(actor.angle) : (actor.arrival?.y ?? game.player.y) - actor.y;
+  const dx = isPlayer ? Math.cos(actor.angle) : (actor.station?.faceX ?? actor.arrival?.x ?? game.player.x) - actor.x;
+  const dy = isPlayer ? Math.sin(actor.angle) : (actor.station?.faceY ?? actor.arrival?.y ?? game.player.y) - actor.y;
   const face = facing(dx, dy);
   const feet = actor.y + 5;
   const look = isPlayer ? playerStyle : actor.boss
@@ -136,11 +136,12 @@ export function drawReferenceActor(ctx, actor, game, isPlayer, showRing = true) 
   ctx.translate(actor.x, feet);
   const pose = actor.pounce?.phase;
   if (pose === 'lunge') ctx.translate(0, -3);
-  const height = pose === 'ready' ? 0.69 : pose === 'recover' ? 0.5 : 1;
+  const height = actor.station?.seated ? 0.78 : pose === 'ready' ? 0.69 : pose === 'recover' ? 0.5 : 1;
   const width = pose === 'recover' ? 1.22 : 1;
   ctx.scale(size * width, size * height);
   softenEdges(ctx, () => {
-    const moving = isPlayer ? game.walking > 0 : actor.stun <= 0 && !pose && (!actor.boss || Boolean(actor.arrival));
+    const moving = isPlayer ? game.walking > 0 : actor.stun <= 0 && !pose && !actor.station &&
+      (!actor.boss || Boolean(actor.arrival));
     const walkPhase = isPlayer ? time * 24 : actor.phase * 24;
     Pixel.actor(ctx, {
     ...look, x: 0, y: 0, face, isPlayer,

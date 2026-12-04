@@ -1,6 +1,5 @@
 import { WIDTH } from './office.js';
 
-export const flameDemoIndex = 4;
 export const flameWeapon = { name: '喷火枪', mode: 'flame', accent: '#ff9b57' };
 
 const tiers = [
@@ -23,6 +22,8 @@ const expansionTime = 0.18;
 const fogStart = 0.10;
 const fogLife = 0.54;
 const fanLife = fogStart + fogLife;
+const bossWaveWidth = 24;
+const bossSmokeLife = 1.20;
 
 function makeJetParticles(tier) {
   const particles = [];
@@ -72,10 +73,24 @@ export function flameStats(level, height) {
 export function fireFlame(game, level) {
   const stats = flameStats(level, game.height);
   game.cooldown = stats.cooldown;
+  addFan(game, stats, game.player, -Math.PI / 2);
+}
+
+export function fireBossFlame(game, owner, angle, group, rush) {
+  const stats = flameStats(owner.weak ? 8 : 30, game.height);
+  const reach = Math.min(270, game.height * (owner.weak ? 0.48 : 0.74));
+  addFan(game, {
+    ...stats, reach, spread: Math.min(Math.PI / (owner.weak ? 15 : 12), Math.asin(43 / Math.max(43, reach))),
+    travel: rush ? 0.57 : 0.72,
+  }, owner, angle, rush ? 0.80 : 0.88, group);
+}
+
+function addFan(game, stats, actor, angle, delay = 0, group = null) {
   game.flameFans.push({
-    ...stats, x: game.player.x, y: game.player.y, age: 0, hits: new Set(), rays: [],
-    particles: makeJetParticles(stats.tier),
-    edgeClouds: makeEdgeClouds(),
+    ...stats, x: actor.x, y: actor.y, angle, age: -delay, owner: group ? actor : null, group,
+    hits: new Set(), rays: [],
+    particles: group ? [] : makeJetParticles(stats.tier),
+    edgeClouds: group ? [] : makeEdgeClouds(),
   });
 }
 
@@ -106,26 +121,31 @@ export function updateFlames(game, dt) {
     if (scorch.remaining <= 1e-8) game.scorches.delete(target);
   }
   for (const fan of game.flameFans) {
-    if (fan.age >= expansionTime) {
-      fan.age += dt;
-      continue;
-    }
+    const previousAge = fan.age;
     fan.age += dt;
-    const reach = fan.reach * Math.min(1, fan.age / expansionTime);
+    if (fan.age <= 0 || (fan.owner && !fan.owner.hp)) continue;
+    const travel = fan.travel ?? expansionTime;
+    const front = fan.reach * fan.age / travel;
+    const previousFront = fan.reach * Math.max(0, previousAge) / travel;
+    if (previousFront >= fan.reach + (fan.owner ? bossWaveWidth : 0)) continue;
+    const reach = Math.min(fan.reach, front);
     const contacts = new Map();
     const collect = (target, wall, x, y) => {
-      if (!target.hp || fan.hits.has(target) || contacts.has(target)) return;
+      if (!(target === game.player ? game.hp : target.hp) || fan.hits.has(target) || contacts.has(target)) return;
       const dx = x - fan.x;
-      const dy = fan.y - y;
-      const angle = Math.atan2(dx, dy);
-      if (Math.hypot(dx, dy) > reach || Math.abs(angle) > fan.spread + 1e-8 ||
+      const dy = y - fan.y;
+      const angle = Math.atan2(dy, dx);
+      const delta = angle - fan.angle;
+      const distance = Math.hypot(dx, dy);
+      if (distance > reach || (fan.owner && distance < previousFront - bossWaveWidth) ||
+          Math.abs(Math.atan2(Math.sin(delta), Math.cos(delta))) > fan.spread + 1e-8 ||
           !game.clearLine(fan, { x, y }, wall ? target : undefined)) return;
-      contacts.set(target, { wall, x, y, angle: angle - Math.PI / 2 });
+      contacts.set(target, { wall, x, y, angle });
     };
     fan.rays = Array.from({ length: 33 }, (_, i) => {
-      const angle = fan.spread * (i / 16 - 1);
-      const dx = Math.sin(angle);
-      const dy = -Math.cos(angle);
+      const angle = fan.angle + fan.spread * (i / 16 - 1);
+      const dx = Math.cos(angle);
+      const dy = Math.sin(angle);
       const clip = (distance) => ({ dx, dy, distance });
       for (let distance = 2; distance <= reach; distance += 2) {
         const x = fan.x + dx * distance;
@@ -133,11 +153,16 @@ export function updateFlames(game, dt) {
         if (x < 0 || x > WIDTH || y < 0) return clip(distance - 2);
         const wall = game.wallAt(x, y);
         if (!wall) continue;
-        collect(wall, true, x, y);
+        if (!fan.owner) collect(wall, true, x, y);
         return clip(distance);
       }
       return clip(reach);
     });
+    if (fan.owner) {
+      if (!fan.group.hit) collect(game.player, false, game.player.x, game.player.y);
+      if (contacts.has(game.player) && game.hitPlayer()) fan.group.hit = true;
+      continue;
+    }
     for (const target of game.enemies) {
       if (target.active) collect(target, false, target.x, target.y);
     }
@@ -146,7 +171,8 @@ export function updateFlames(game, dt) {
       ignite(game, fan, target, wall, x, y, angle);
     }
   }
-  game.flameFans = game.flameFans.filter(fan => fan.age < fanLife);
+  game.flameFans = game.flameFans.filter(fan =>
+    fan.age < (fan.owner ? fan.travel + bossSmokeLife : fanLife) && (!fan.owner || fan.owner.hp > 0));
 }
 
 function drawJet(c, fan) {
@@ -228,6 +254,10 @@ export function drawFlameFog(c, fans) {
   c.save();
   for (const fan of fans) {
     if (!fan.rays.length) continue;
+    if (fan.owner) {
+      drawBossSmoke(c, fan);
+      continue;
+    }
     for (const cloud of fan.edgeClouds) {
       const progress = (fan.age - fogStart - cloud.delay) / (fogLife - cloud.delay);
       if (progress <= 0 || progress >= 1) continue;
@@ -257,15 +287,74 @@ export function drawFlameFog(c, fans) {
   c.restore();
 }
 
+function drawBossSmoke(c, fan) {
+  for (let index = 0; index < fan.rays.length; index += 5) {
+    const ray = fan.rays[index];
+    for (let band = 1; band <= 5; band++) {
+      const distance = fan.reach * (band * 0.17 + (index % 3) * 0.018);
+      if (distance > ray.distance) continue;
+      const age = fan.age - distance / fan.reach * fan.travel;
+      if (age < 0.07 || age >= bossSmokeLife) continue;
+      const drift = Math.sin(index + band + age * 7) * age * 7;
+      const x = fan.x + ray.dx * distance - ray.dy * drift;
+      const y = fan.y + ray.dy * distance + ray.dx * drift;
+      const size = 5 + age * 14;
+      const opacity = Math.min(0.54, (age - 0.07) * 4) * (1 - age / bossSmokeLife);
+      const fog = c.createRadialGradient(x - size * 0.22, y - size * 0.19, 0, x, y, size);
+      fog.addColorStop(0, `rgba(179,173,172,${opacity})`);
+      fog.addColorStop(0.54, `rgba(122,119,123,${opacity * 0.72})`);
+      fog.addColorStop(1, 'rgba(88,84,93,0)');
+      c.fillStyle = fog;
+      c.fillRect(x - size, y - size, size * 2, size * 2);
+    }
+  }
+}
+
+function drawBossWave(c, fan) {
+  const front = fan.reach * fan.age / fan.travel;
+  for (let index = 0; index < fan.rays.length; index += 2) {
+    const ray = fan.rays[index];
+    const crest = Math.min(ray.distance, front - 4 + Math.sin(index * 0.77 - fan.age * 21) * 4);
+    if (crest < 0 || front - crest > bossWaveWidth) continue;
+    const x = fan.x + ray.dx * crest;
+    const y = fan.y + ray.dy * crest;
+    const size = 4 + crest / fan.reach * 11;
+    const fade = 1 - Math.max(0, front - crest - 6) / bossWaveWidth;
+    const glow = c.createRadialGradient(x + ray.dx * 2, y + ray.dy * 2, 0, x, y, size);
+    glow.addColorStop(0, `rgba(255,242,158,${fade * 0.91})`);
+    glow.addColorStop(0.42, `rgba(255,129,47,${fade * 0.82})`);
+    glow.addColorStop(1, 'rgba(194,40,26,0)');
+    c.fillStyle = glow;
+    c.fillRect(x - size, y - size, size * 2, size * 2);
+  }
+}
+
 export function drawFlameSparks(c, fans) {
   c.save();
   for (const fan of fans) drawArcSparks(c, fan);
   c.restore();
 }
 
-export function drawFlames(c, fans, scorches, time) {
+export function drawFlames(c, fans, scorches, time, warningPulse) {
   c.save();
-  for (const fan of fans) drawJet(c, fan);
+  for (const fan of fans) {
+    if (fan.age >= 0) {
+      if (fan.owner) drawBossWave(c, fan);
+      else drawJet(c, fan);
+      continue;
+    }
+    if (fan.age < -0.85) continue;
+    c.beginPath();
+    c.moveTo(fan.x, fan.y);
+    c.arc(fan.x, fan.y, fan.reach, fan.angle - fan.spread, fan.angle + fan.spread);
+    c.closePath();
+    const pulse = warningPulse(-fan.age);
+    c.fillStyle = `rgba(221,67,35,${0.08 + pulse * 0.25})`;
+    c.fill();
+    c.strokeStyle = `rgba(255,142,97,${pulse})`;
+    c.lineWidth = 0.9;
+    c.stroke();
+  }
   for (const [target, scorch] of scorches) {
     const x = scorch.wall ? scorch.x : target.x;
     const y = scorch.wall ? scorch.y : target.y;
