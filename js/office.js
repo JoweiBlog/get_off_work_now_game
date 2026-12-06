@@ -1,5 +1,11 @@
 export const WIDTH = 192;
 const baseFloorLength = 880;
+const roomLayout = {
+  canteenStart: 4,
+  canteenChance: 0.58,
+  roundTableChance: 0.68,
+  thirdDeskRowChance: 0.56,
+};
 
 export function crewStations(rooms, solids) {
   const stations = [];
@@ -8,6 +14,7 @@ export function crewStations(rooms, solids) {
     if (!seated && room.style !== 'desks') continue;
     const limit = seated ? 6 : 2;
     const furniture = solids.filter(item => item.type === (seated ? 'desk' : 'workstation') &&
+      item.x >= room.x && item.x + item.w <= room.x + room.w &&
       item.y >= room.y && item.y + item.h <= room.y + room.h);
     furniture.sort((a, b) => b.w * b.h - a.w * a.h);
     const group = [];
@@ -32,7 +39,7 @@ export function crewStations(rooms, solids) {
           const x = seatX + side * offset;
           const y = seatY + (side ? 0 : Math.sign(seatY - faceY) * offset);
           const near = other => Math.hypot(x - other.x, y - other.y) < 14;
-          if (x < 12 || x > WIDTH - 12 || y < room.y + 9 || y > room.y + room.h - 9 ||
+          if (x < Math.max(12, room.x + 5) || x > Math.min(WIDTH - 12, room.x + room.w - 5) || y < room.y + 9 || y > room.y + room.h - 9 ||
               solids.some(item => x + 7 > item.x && x - 7 < item.x + item.w &&
                 y + 7 > item.y && y - 7 < item.y + item.h) ||
               stations.some(near) || group.some(near)) continue;
@@ -48,7 +55,17 @@ export function crewStations(rooms, solids) {
   return stations;
 }
 
+export const iceBlocks = [
+  { type: 'iceSmall', w: 16, h: 11 },
+  { type: 'iceLarge', w: 30, h: 17 },
+];
+
 export const materials = {
+  waterJug: { hp: 12, color: '#437e9c', top: '#b1e9f5' },
+  burstCanister: { hp: 1, color: '#92524a', top: '#ffd195' },
+  iceSmall: { hp: 125, color: '#3c7da1', top: '#a7e5f4' },
+  iceLarge: { hp: 250, color: '#396b96', top: '#c5edff' },
+  projectionCover: { hp: 420, color: '#355368', top: '#9de6f9' },
   sofa: { hp: 18, color: '#585268', top: '#9a8da6' },
   bookshelf: { hp: 18, color: '#6c5848', top: '#b2a088' },
   coffee: { hp: 18, color: '#554942', top: '#ac8b75' },
@@ -67,7 +84,7 @@ export const materials = {
   plant: { hp: 9, color: '#4e695b', top: '#9ab18a' },
   lamp: { hp: 9, color: '#516170', top: '#afc2ca' },
   copier: { hp: 18, color: '#65728f', top: '#c8d9ef' },
-  cooler: { hp: 9, color: '#456779', top: '#a3c6d4' },
+  cooler: { hp: 12, color: '#456779', top: '#a3c6d4' },
   speaker: { hp: 18, color: '#454c58', top: '#9ca6af' },
 };
 
@@ -85,10 +102,10 @@ export function office(level, random = Math.random, demo = false) {
   const prop = (x, y, w, h, type, variant = 0) => {
     const left = Math.max(22, Math.min(WIDTH - 22 - w, xAt(x, w)));
     const item = { x: left, y, w, h, type, variant, hp: materials[type].hp };
-    if (y < 62 || y + h > 700 + extension || solids.some(other => overlaps(item, other)) ||
+    if (y < 62 || y + h > (type === 'projectionCover' || type.startsWith('ice') ? 750 : 700) + extension || solids.some(other => overlaps(item, other)) ||
         doorways.some(door => overlaps(item, door))) return false;
     solids.push(item);
-    return true;
+    return item;
   };
   const zone = (y, h, style) => rooms.push({ x: 8, y, w: 176, h, style });
   const scatter = (count, bounds, options) => {
@@ -99,8 +116,13 @@ export function office(level, random = Math.random, demo = false) {
     }
   };
   const divider = (y, options) => {
-    const opening = int(1, 6);
+    const preferred = int(1, 6);
     const row = y + int(-5, 5);
+    const opening = [preferred, 1, 2, 3, 4, 5, 6].find(slot => {
+      const passage = { x: xAt(24 + slot * 16, 32), y: row - 10, w: 32, h: 28 };
+      return !solids.some(item => overlaps(item, passage));
+    });
+    if (opening === undefined) return;
     doorways.push({ x: xAt(24 + opening * 16, 32), y: row - 10, w: 32, h: 28 });
     for (let i = 0; i < 9; i++) {
       if (i === opening || i === opening + 1 || random() < 0.24) continue;
@@ -117,33 +139,53 @@ export function office(level, random = Math.random, demo = false) {
   };
   zone(576 + extension, 166, 'desks');
   divider(649 + extension, ['glass', 'wall', 'glass']);
-  // The first row is small. Most obstacles sit beyond it so the opening stays clear.
-  deskRow(choose([24, 112]), int(667, 676) + extension, int(1, 2));
-  if (random() < 0.78) deskRow(int(25, 42), int(610, 624) + extension, int(2, 3));
-  if (random() < 0.78) deskRow(int(112, 127), int(598, 615) + extension, int(1, 2));
-  scatter(int(2, 4), [20, 574 + extension, 172, 640 + extension], [['copier', 17, 11], ['cooler', 9, 13], ['plant', 12, 13]]);
+  // Keep the opening and the middle approach open while varying the work bays.
+  const leftBay = random() < 0.5;
+  deskRow(leftBay ? 28 : 104, 672 + extension, int(2, 3));
+  deskRow(leftBay ? 104 : 28, 618 + extension, int(2, 3));
+  if (random() < roomLayout.thirdDeskRowChance) deskRow(leftBay ? 28 : 104, 582 + extension, 3);
+  scatter(3, [22, 568 + extension, 170, 640 + extension],
+    [['copier', 17, 11], ['cooler', 11, 14], ['plant', 12, 13]]);
 
-  const roomsToPlace = ['meeting', 'storage', 'activity', 'studio', ...extraRooms];
+  const socialRoom = level >= roomLayout.canteenStart && random() < roomLayout.canteenChance ? 'canteen' : 'activity';
+  const roomsToPlace = ['meeting', 'storage', socialRoom, 'studio', ...extraRooms];
   for (let i = roomsToPlace.length - 1; i > 0; i--) {
     const next = int(0, i);
     [roomsToPlace[i], roomsToPlace[next]] = [roomsToPlace[next], roomsToPlace[i]];
   }
+  const splitCount = level >= 13 ? 3 : level >= 10 ? 2 : level >= 8 ? 1 : 0;
+  const splitRooms = roomsToPlace.filter(room => !['meeting', 'canteen', 'studio'].includes(room)).slice(0, splitCount);
   for (const [index, style] of roomsToPlace.entries()) {
     const y = 62 + index * 128 + int(0, 7);
-    zone(y, 112, style);
-    if (random() < 0.82) divider(y + int(82, 105), ['glass', 'wall', 'glass']);
+    if (splitRooms.includes(style)) {
+      const split = index % 2 ? 112 : 72;
+      rooms.push(
+        { x: xAt(8, split - 8), y, w: split - 8, h: 112, style },
+        { x: xAt(split + 8, 176 - split), y, w: 176 - split, h: 112,
+          style: style === 'storage' || style === 'archive' ? 'activity' : 'storage' },
+      );
+      prop(split, y + 6, 8, 31, 'wall', 3);
+      prop(split, y + 72, 8, 33, 'glass', 3);
+      doorways.push({ x: xAt(split - 12, 32), y: y + 37, w: 32, h: 35 });
+    } else {
+      zone(y, 112, style);
+      if (random() < 0.82) divider(y + int(82, 105), ['glass', 'wall', 'glass']);
+    }
     if (style === 'meeting') {
-      const layout = int(0, 2);
-      if (layout === 0) {
-        prop(int(53, 85), y + int(44, 64), 58, 14, 'desk');
-      } else if (layout === 1) {
-        const x = choose([42, 109]);
-        prop(x, y + int(30, 46), 20, 37, 'desk');
-        prop(x + (x < 80 ? 52 : -52), y + int(61, 79), 32, 11, 'desk');
+      if (random() < roomLayout.roundTableChance) {
+        const tableY = y + 47;
+        prop(70, tableY, 52, 26, 'desk', 4);
+        for (const [seatX, offset] of [[72, -12], [90, -15], [108, -12], [58, 8], [126, 8],
+          [72, 29], [91, 32], [108, 29]]) {
+          prop(seatX, tableY + offset, 8, 7, 'chair');
+        }
       } else {
-        scatter(2, [24, y + 27, 168, y + 90], [['desk', 35, 13]]);
+        prop(60, y + 49, 69, 15, 'desk');
+        for (const x of [62, 79, 96, 113]) {
+          prop(x, y + 37, 8, 7, 'chair');
+          prop(x, y + 71, 8, 7, 'chair');
+        }
       }
-      scatter(3, [27, y + 37, 165, y + 102], [['chair', 8, 7]]);
       prop(int(51, 95), y + int(12, 19), 43, 8, choose(['whiteboard', 'screen']));
       scatter(3, [18, y + 17, 174, y + 100], [['plant', 12, 12], ['coffee', 12, 13], ['sofa', 29, 12]]);
     } else if (style === 'storage') {
@@ -153,10 +195,21 @@ export function office(level, random = Math.random, demo = false) {
       prop(choose([23, 129]), y + int(19, 63), 38, 12, 'sofa');
       scatter(int(4, 7), [20, y + 9, 172, y + 102],
         [['desk', 25, 12], ['chair', 9, 8], ['plant', 13, 12], ['coffee', 12, 13], ['bookshelf', 22, 12]]);
+    } else if (style === 'canteen') {
+      prop(37, y + 13, 86, 12, 'desk', 5);
+      prop(136, y + 12, 11, 15, 'cooler');
+      for (const x of [39, 112]) {
+        for (const dy of [46, 76]) {
+          prop(x, y + dy, 24, 13, 'desk', 5);
+          prop(x + 8, y + dy - 8, 8, 7, 'chair');
+          prop(x + 8, y + dy + 14, 8, 7, 'chair');
+        }
+      }
     } else if (style === 'pantry') {
       prop(29, y + 26, 30, 14, 'desk');
       prop(37, y + 40, 12, 13, 'coffee');
       prop(71, y + 28, 10, 13, 'cooler');
+      prop(87, y + 35, 12, 11, 'waterJug');
       scatter(int(3, 5), [22, y + 42, 172, y + 102],
         [['sofa', 28, 12], ['chair', 9, 8], ['plant', 12, 12], ['desk', 25, 12]]);
     } else if (style === 'archive') {
@@ -164,10 +217,29 @@ export function office(level, random = Math.random, demo = false) {
       scatter(int(3, 5), [22, y + 43, 171, y + 103],
         [['box', 14, 12], ['cartons', 22, 14], ['metal', 19, 12]]);
     } else {
-      deskRow(choose([22, 113]), y + int(28, 63), int(1, 2));
-      prop(int(57, 86), y + int(11, 21), 43, 7, 'screen');
+      prop(62, y + 15, 64, 9, 'screen');
+      for (const dy of [41, 56, 71]) {
+        for (const x of [37, 51, 65, 110, 124, 138]) prop(x, y + dy, 8, 7, 'chair', 2);
+      }
       scatter(int(4, 7), [22, y + 15, 170, y + 107],
         [['set', 22, 8], ['camera', 13, 9], ['lamp', 10, 9], ['speaker', 11, 12], ['sofa', 27, 12]]);
+    }
+  }
+
+  for (const room of rooms) {
+    if (room.w < 160) continue;
+    const y = room.y + int(28, 70);
+    prop(22, y, 10, 13, 'plant', int(0, 2));
+    prop(160, y + 9, 10, 13, 'plant', int(0, 2));
+  }
+  const effects = [
+    { type: 'waterJug', w: 13, h: 11, rows: [692, 548] },
+    { type: 'burstCanister', w: 12, h: 12, rows: level < 5 ? [425] : [425, 214] },
+  ];
+  for (const { type, w, h, rows } of effects) for (const row of rows) {
+    for (const dx of [0, 35, -35, 60, -60, 20, -20]) {
+      if (prop(90 + dx, row + extension, w, h, type) ||
+          prop(90 + dx, row - 19 + extension, w, h, type)) break;
     }
   }
 
@@ -181,14 +253,43 @@ export function office(level, random = Math.random, demo = false) {
       [['workstation', 20, 14], ['desk', 24, 12], ['glass', 14, 8], ['chair', 9, 8]]);
     for (const room of rooms) {
       if (room.style === 'desks') continue;
-      scatter(4, [22, room.y + 18, 171, room.y + 106],
+      scatter(4, [Math.max(22, room.x), room.y + 18, Math.min(171, room.x + room.w), room.y + 106],
         [['desk', 23, 12], ['cartons', 16, 12], ['glass', 14, 8], ['metal', 16, 11]]);
     }
   }
 
-  for (const item of [...solids, ...rooms]) item.y += 48;
+  if (level >= 3 && level <= 9) {
+    const rows = level === 3 ? [730] : level <= 6 ? [730, 490] : [730, 490, 250];
+    for (const [index, row] of rows.entries()) {
+      const lane = index % 2 ? 114 : 58;
+      for (const [dx, dy] of [[0, 0], [0, 14], [0, -14], [0, 28], [0, -28],
+        [24, 0], [-24, 0], [24, 20], [-24, -20], [48, 0], [-48, 0]]) {
+        const panel = prop(lane + dx, row + dy + extension, 28, 8, 'projectionCover');
+        if (!panel) continue;
+        Object.assign(panel, { projectionCover: true, hp: level === 3 ? 36 : 54 + (level - 4) * 6 });
+        break;
+      }
+    }
+  }
+
+  if (level >= 9) {
+    const positions = [[116, 711], [58, 550], [109, 397], [49, 238]];
+    const count = 1 + Math.floor((level - 9) / 2);
+    for (let i = 0; i < count; i++) {
+      const [x, y] = positions[i];
+      const { type, w, h } = iceBlocks[Number(i > 0 && (i + level) % 2 === 0)];
+      for (const [dx, dy] of [[0, 0], [-40, 0], [24, -24], [-56, -25], [39, -35], [0, 23]]) {
+        const block = prop(x + dx, y + dy + extension, w, h, type);
+        if (!block) continue;
+        block.ice = true;
+        break;
+      }
+    }
+  }
+
+  for (const item of [...solids, ...rooms, ...doorways]) item.y += 48;
   return {
-    solids, rooms, floorLength: baseFloorLength + extension, start: { x: 96, y: 843 + extension },
+    solids, rooms, doorways, floorLength: baseFloorLength + extension, start: { x: 96, y: 843 + extension },
     elevator: { x: 96, y: 88 },
   };
 }

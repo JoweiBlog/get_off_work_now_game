@@ -1,6 +1,12 @@
-const volume = {
-  'fire-heavy': 0.42, laser: 0.37, blast: 0.6, 'hit-soft': 0.46,
-  'hit-hard': 0.49, 'hit-glass': 0.55,
+const tracks = {
+  'fire-flame': ['audio/weapons/fire-flame.wav', 0.40],
+  'fire-electric': ['audio/weapons/fire-electric.wav', 0.34],
+  'fire-heavy': ['audio/staple/fire-heavy.mp3', 0.42],
+  laser: ['audio/staple/laser.mp3', 0.37],
+  blast: ['audio/staple/blast.mp3', 0.60],
+  'hit-soft': ['audio/staple/hit-soft.mp3', 0.46],
+  'hit-hard': ['audio/staple/hit-hard.mp3', 0.49],
+  'hit-glass': ['audio/staple/hit-glass.mp3', 0.55],
 };
 
 export class CombatAudio {
@@ -11,7 +17,9 @@ export class CombatAudio {
   }
 
   play(sound, gain = 1) {
-    if (!this.enabled || !wx.createInnerAudioContext) return;
+    const track = tracks[sound];
+    if (!this.enabled || !track || !wx.createInnerAudioContext) return;
+    const [src, volume] = track;
     const now = Date.now();
     let group = this.voices.get(sound);
     if (!group) {
@@ -25,12 +33,12 @@ export class CombatAudio {
       let context = group.contexts[index];
       if (!context) {
         context = wx.createInnerAudioContext();
-        context.src = 'audio/staple/' + sound + '.mp3';
+        context.src = src;
         group.contexts[index] = context;
       } else {
         context.stop();
       }
-      context.volume = volume[sound] * gain;
+      context.volume = volume * gain;
       group.cursor = (index + 1) % 2;
       context.play();
     } catch {

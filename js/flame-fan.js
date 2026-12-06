@@ -96,14 +96,14 @@ function addFan(game, stats, actor, angle, delay = 0, group = null) {
 
 function ignite(game, fan, target, wall, x, y, angle) {
   const previous = game.scorches.get(target);
-  const scale = wall ? fan.propScale : 1;
+  const scale = wall ? (target.ice ? 4.5 : fan.propScale) : 1;
   game.scorches.set(target, {
     wall, x, y, angle, remaining: fan.burnTime, nextTick: previous?.nextTick ?? tick,
     damage: Math.max(previous?.damage ?? 0, Math.round(fan.burnDamage * scale)),
     purple: purpleMix[fan.tier],
   });
   const damage = Math.round(fan.damage * scale);
-  if (wall) game.hitWall(target, damage, x, y, angle);
+  if (wall) game.hitWall(target, damage, x, y, angle, 'flame');
   else game.hitEnemy(target, damage, angle, 15, 0.06);
 }
 
@@ -115,7 +115,7 @@ export function updateFlames(game, dt) {
     const { wall, x, y, angle, damage } = scorch;
     while (scorch.nextTick <= 1e-8 && target.hp > 0) {
       scorch.nextTick += tick;
-      if (wall) game.hitWall(target, damage, x, y, angle);
+      if (wall) game.hitWall(target, damage, x, y, angle, 'flame');
       else game.hitEnemy(target, damage, angle, 0, 0);
     }
     if (scorch.remaining <= 1e-8) game.scorches.delete(target);
@@ -139,7 +139,7 @@ export function updateFlames(game, dt) {
       const distance = Math.hypot(dx, dy);
       if (distance > reach || (fan.owner && distance < previousFront - bossWaveWidth) ||
           Math.abs(Math.atan2(Math.sin(delta), Math.cos(delta))) > fan.spread + 1e-8 ||
-          !game.clearLine(fan, { x, y }, wall ? target : undefined)) return;
+          (!fan.owner && !game.clearLine(fan, { x, y }, wall ? target : undefined))) return;
       contacts.set(target, { wall, x, y, angle });
     };
     fan.rays = Array.from({ length: 33 }, (_, i) => {
@@ -153,7 +153,11 @@ export function updateFlames(game, dt) {
         if (x < 0 || x > WIDTH || y < 0) return clip(distance - 2);
         const wall = game.wallAt(x, y);
         if (!wall) continue;
-        if (!fan.owner) collect(wall, true, x, y);
+        if (fan.owner) {
+          if (!wall.flameCover) collect(wall, true, x, y);
+          continue;
+        }
+        collect(wall, true, x, y);
         return clip(distance);
       }
       return clip(reach);
@@ -161,10 +165,23 @@ export function updateFlames(game, dt) {
     if (fan.owner) {
       if (!fan.group.hit) collect(game.player, false, game.player.x, game.player.y);
       if (contacts.has(game.player) && game.hitPlayer()) fan.group.hit = true;
+      for (const [wall, contact] of contacts) {
+        if (!contact.wall) continue;
+        fan.hits.add(wall);
+        game.hitWall(wall, wall.hp, contact.x, contact.y, contact.angle);
+      }
       continue;
     }
     for (const target of game.enemies) {
-      if (target.active) collect(target, false, target.x, target.y);
+      if (!target.active) continue;
+      collect(target, false, target.x, target.y);
+      if (!target.hitHalfWidth || contacts.has(target)) continue;
+      for (const fraction of [-1, -0.5, 0, 0.5, 1]) {
+        const x = target.x + target.hitHalfWidth * fraction;
+        const offset = target.hitHalfHeight * Math.sqrt(1 - fraction * fraction);
+        collect(target, false, x, target.y + offset);
+        collect(target, false, x, target.y - offset);
+      }
     }
     for (const [target, { wall, x, y, angle }] of contacts) {
       fan.hits.add(target);
@@ -356,6 +373,7 @@ export function drawFlames(c, fans, scorches, time, warningPulse) {
     c.stroke();
   }
   for (const [target, scorch] of scorches) {
+    if (target.ice) continue;
     const x = scorch.wall ? scorch.x : target.x;
     const y = scorch.wall ? scorch.y : target.y;
     const fade = Math.min(1, scorch.remaining / 0.35);

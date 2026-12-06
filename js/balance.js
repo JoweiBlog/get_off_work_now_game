@@ -7,8 +7,8 @@ export const STORY_WEAPON_LIMIT = 30;
 
 export const bossProfiles = [
   { name: '投影产品经理', floor: 3, hp: FIRST_BOSS_HP, line: '需求还没定！', threat: '需求投影', attack: 'beam' },
-  { name: '烈焰行政总监', floor: 9, hp: 12000, weakHp: 2255, line: '加班申请还没批！', threat: '火速整改', attack: 'flame' },
-  { name: '电弧运维主管', floor: 15, hp: 23700, weakHp: 2435, line: '故障还没排完！', threat: '紧急放电', attack: 'electric' },
+  { name: '烈焰行政总监', floor: 9, hp: 10500, weakHp: 2255, hitHalfWidth: 13, hitHalfHeight: 11, line: '加班申请还没批！', threat: '火速整改', attack: 'flame' },
+  { name: '电弧运维主管', floor: 15, hp: 21500, hitHalfWidth: 24, hitHalfHeight: 14, weakHp: 2435, line: '故障还没排完！', threat: '紧急放电', attack: 'electric' },
 ];
 export const FINAL_FLOOR = bossProfiles[bossProfiles.length - 1].floor;
 export const WEAPON_COUNT = 4;
@@ -36,16 +36,19 @@ export function storyWeaponLimit(floor) {
   return Math.min(STORY_WEAPON_LIMIT, floor >= FINAL_FLOOR - 1 ? STORY_WEAPON_LIMIT : 1 + floor * 2);
 }
 
-export const crewNames = ['普通员工 · 蓝灰', '快速员工', '大型员工', '普通员工 · 灰绿', '普通员工 · 暗红'];
+export const crewNames = ['普通员工 · 蓝灰', '快速员工', '大型员工', '普通员工 · 灰绿', '普通员工 · 暗红', '档案员', '文具投手'];
 
 const crewStats = [
-  { hp: 2, speed: 23, weight: 10 }, { hp: 2, speed: 33, weight: 13 },
-  { hp: 4, speed: 18, weight: 21 }, { hp: 2, speed: 23, weight: 10 },
-  { hp: 2, speed: 23, weight: 10 },
+  { hp: 17, speed: 23, weight: 10 }, { hp: 17, speed: 33, weight: 13 },
+  { hp: 36, speed: 18, weight: 21 }, { hp: 17, speed: 23, weight: 10 },
+  { hp: 17, speed: 23, weight: 10 },
+  { hp: 62, speed: 21, weight: 16 }, { hp: 24, speed: 20, weight: 14 },
 ];
 
-export function crewHealth(kind) {
-  return crewStats[kind].hp;
+export function crewHealth(kind, floor = 1) {
+  const growth = kind === 2 ? 4 : kind === 5 ? 3 : 1;
+  const hp = crewStats[kind].hp + Math.max(0, floor - 3) * growth;
+  return floor === 9 ? Math.round(hp * 0.9) : hp;
 }
 
 export function seededRandom(seed) {
@@ -71,6 +74,9 @@ export function makeEncounter(level, seed, defeated) {
   const totalEnemies = floorEnemyCount(level);
   let remainingCrew = totalEnemies - Number(Boolean(bossIndex || weakIndex));
   const waves = [];
+  const shooterCount = Math.max(0, level - 8);
+  const shooterSlots = new Set(Array.from({ length: shooterCount }, (_, slot) =>
+    Math.floor(5 + (slot + 0.25 + random() * 0.5) * (remainingCrew - 5) / shooterCount)));
   while (remainingCrew > 0) {
     const count = Math.min(remainingCrew, 2 + Math.floor(random() * 3));
     waves.push(count);
@@ -78,11 +84,13 @@ export function makeEncounter(level, seed, defeated) {
   }
   for (const [wave, count] of waves.entries()) {
     for (let i = 0; i < count; i++) {
-      const kind = wave === 0 ? pick([0, 3, 4]) : pick([0, 3, 4, 0, 3, 4, 1, 1, 2]);
+      const pool = [0, 3, 4, 0, 3, 4, 1, 1, 2];
+      if (level >= 11) pool.push(5, 5);
+      const kind = shooterSlots.has(enemies.length) ? 6 : wave === 0 ? pick([0, 3, 4]) : pick(pool);
       const stats = crewStats[kind];
       const entry = pick(['flank', 'run', 'room']);
       enemies.push({
-        id: enemies.length, kind, hp: stats.hp, speed: stats.speed, weight: stats.weight,
+        id: enemies.length, kind, hp: crewHealth(kind, level), speed: stats.speed, weight: stats.weight,
         x: entry === 'flank' ? pick([15, 177]) : 28 + Math.floor(random() * 136), y: 0,
         progress: 0.05 + wave * 0.76 / Math.max(1, waves.length - 1), spawnDelay: 0.15 + i * 0.52 + random() * 0.28,
         entry, phase: random() * 6, stun: 0, flash: 0, vx: 0, vy: 0,
@@ -102,7 +110,7 @@ export function makeEncounter(level, seed, defeated) {
   });
   shares.sort((a, b) => b.remainder - a.remainder || a.enemy.id - b.enemy.id);
   for (let i = 0; i < remaining; i++) shares[i].enemy.reward++;
-  return { seed, budget, totalEnemies, bossIndex, bossReward, weakIndex, weakReward, enemies };
+  return { seed, budget, totalEnemies, bossIndex, bossReward, weakIndex, weakReward, enemies, level };
 }
 
 export function makeDemoCrew(encounter, kinds) {
@@ -112,7 +120,7 @@ export function makeDemoCrew(encounter, kinds) {
   for (const kind of kinds) {
     if (crew.some(enemy => enemy.kind === kind)) continue;
     const sample = encounter.enemies[crew.length % encounter.enemies.length];
-    crew.push({ ...sample, ...crewStats[kind], kind });
+    crew.push({ ...sample, ...crewStats[kind], kind, hp: crewHealth(kind, encounter.level) });
   }
   return crew.map((enemy, id) => ({
     ...enemy, id, reward: 0,

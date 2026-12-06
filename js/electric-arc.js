@@ -141,12 +141,15 @@ function segmentPoint(segment, distance) {
 }
 
 function hitsSegment(target, start, end) {
-  const dx = end.x - start.x;
-  const dy = end.y - start.y;
-  const squared = dx * dx + dy * dy;
-  const fraction = squared ? Math.max(0, Math.min(1, ((target.x - start.x) * dx + (target.y - start.y) * dy) / squared)) : 0;
   const radius = target.boss ? 10 : target.kind === 2 ? 7 : 5;
-  return Math.hypot(target.x - (start.x + dx * fraction), target.y - (start.y + dy * fraction)) <= radius;
+  const rx = target.hitHalfWidth ?? radius;
+  const ry = target.hitHalfHeight ?? radius;
+  const dx = (end.x - start.x) / rx;
+  const dy = (end.y - start.y) / ry;
+  const x = (target.x - start.x) / rx;
+  const y = (target.y - start.y) / ry;
+  const fraction = Math.max(0, Math.min(1, (x * dx + y * dy) / (dx * dx + dy * dy || 1)));
+  return Math.hypot(x - dx * fraction, y - dy * fraction) <= 1;
 }
 
 export function updateElectric(game, dt) {

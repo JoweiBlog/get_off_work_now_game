@@ -4,8 +4,8 @@ import { STORY_WEAPON_LIMIT, WEAPON_COUNT, bossIndexAt, bossProfiles, crewNames,
 import { drawReferenceFloor, drawReferenceProp, drawReferenceActor, drawReferenceElevator } from './office-art.js';
 import { WIDTH, materials } from './office.js';
 import { PLAYER_HEARTS, weaponSlots, LIFT_DURATION, LIFT_EXIT_DURATION, failureButtons, pauseActions,
-  armoryRow, adCardWidth, demoLayout, liftLayout } from './commute.js';
-import { paintTitle } from './title-view.js';
+  armoryRow, adCardWidth, demoLayout, liftLayout, showAdTestButtons } from './ui-layout.js';
+import { drawElevatorShaft, paintTitle } from './title-view.js';
 
 const warningPulse = delay => 0.65 + 0.35 * Math.cos(delay * Math.PI * 5);
 const INK = '#101522';
@@ -70,41 +70,43 @@ export function paint(g) {
   const time = g.last / 1000;
   drawReferenceFloor(c, g.rooms, g.camera, h, g.floorLength);
 
-  for (const b of g.solids) {
-    if (!visible(b.y, b.h)) continue;
-    const m = materials[b.type];
-    if (!b.hp) {
-      rect(b.x + 1, b.y + b.h - 3, Math.min(9, b.w - 1), 3, '#151b29');
-      rect(b.x + 1, b.y + b.h - 4, Math.min(7, b.w - 2), 2, m.color);
-      rect(b.x + b.w - 3, b.y + 3, 2, 2, m.top);
-      rect(b.x + b.w / 2, b.y + b.h / 2, 3, 2, m.color);
-      if (b.type === 'workstation') {
-        rect(b.x + 5, b.y + 3, 7, 4, '#202d3e');
-        rect(b.x + 6, b.y + 4, 2, 1, '#9eeeff');
-        rect(b.x + b.w - 6, b.y + 5, 3, 2, '#bd9366');
-      }
-      if (b.type === 'cartons') {
-        rect(b.x + 4, b.y + 4, 6, 2, '#e0ba83');
-        rect(b.x + b.w - 10, b.y + b.h - 4, 6, 2, '#d0a064');
-      }
-      if (b.type === 'plant') {
-        rect(b.x + 3, b.y + b.h - 5, 7, 3, '#89574e');
-        rect(b.x + 1, b.y + 4, 4, 2, '#7fbb72');
-      }
-      if (b.type === 'cooler') {
-        rect(b.x - 3, b.y + 5, b.w + 5, 5, '#70cbe849');
-        rect(b.x + 1, b.y + 7, b.w - 2, 2, '#a1f7ff88');
-      }
-      if (b.type === 'copier') {
-        rect(b.x - 2, b.y + 2, 5, 3, '#d8e3f5');
-        rect(b.x + b.w - 4, b.y + 6, 4, 4, '#eef5ff');
-      }
-      if (b.type === 'screen' || b.type === 'metal') rect(b.x + 3, b.y + 2, 1, 1, '#b8eeeb');
-      continue;
+  for (const pool of g.puddles) {
+    if (!visible(pool.y, pool.radius)) continue;
+    const spread = Math.min(1, (6 - pool.life) / 0.45);
+    const opacity = Math.min(1, pool.life / 1.4);
+    c.save();
+    c.globalAlpha *= opacity;
+    for (let i = -2; i <= 2; i++) {
+      const radius = pool.radius * (0.34 - Math.abs(i) * 0.045) * spread;
+      const x = pool.x + i * pool.radius * 0.21 * spread;
+      const y = pool.y + Math.cos(i * 1.85) * 8 * spread;
+      soft(x - radius, y - radius * 0.45, radius * 2, radius * 0.9, 3, '#79c8e154');
+      if (radius > 3) rect(x - radius * 0.5, y, radius, 1, '#c4ebf26a');
     }
+    c.restore();
+  }
+
+  // Draw ash behind every intact prop, including new obstacles on the same tile.
+  for (const b of g.solids) {
+    if (b.hp || b.ice || !visible(b.y, b.h)) continue;
+    const base = b.y + b.h * 0.75;
+    soft(b.x + b.w * 0.13, base - 2, b.w * 0.74, 5, 2, '#8c8b961c');
+    for (let i = 0; i < 6; i++) {
+      const offset = ((b.x * 11 + b.y * 7 + i * 13) % 19) / 19;
+      rect(b.x + 1 + (b.w - 3) * offset, base - (i % 3) + (i % 2), 1 + i % 2, 1,
+        i % 2 ? '#a6a3aa2e' : '#817d8729');
+    }
+  }
+  for (const b of g.solids) {
+    if (!b.hp || !visible(b.y, b.h)) continue;
+    const m = materials[b.type];
     drawReferenceProp(c, b, time);
-    if (b.flash > 0) rect(b.x, b.y, b.w, Math.min(3, b.h), '#fff1b5');
-    if (b.hp < m.hp) {
+    if (g.level === 4 && !g.demo && b.projectionCover && !b.flameCover &&
+        b.y > g.camera + g.top + 60 && b.y < g.camera + h - 35) {
+      label('投影可穿透', b.x + b.w / 2, b.y - 11, 6, '#bcdeec', 'center');
+    }
+    if (!b.ice && b.flash > 0) rect(b.x, b.y, b.w, Math.min(3, b.h), '#fff1b5');
+    if (!b.ice && b.hp < m.hp) {
       line(b.x + 2, b.y + 2, b.x + 4, b.y + 5, 1, INK);
       line(b.x + 4, b.y + 5, b.x + 2, b.y + 7, 1, INK);
       if (b.hp < m.hp / 2) {
@@ -115,6 +117,37 @@ export function paint(g) {
   }
 
   // Dim the far field without obscuring moving targets or the firing lane.
+  for (const block of g.fallingProps) {
+    if (!visible(block.y, 70)) continue;
+    const { x, y, w, h, time: remaining } = block;
+    const urgency = Math.max(0, 1 - remaining / 1.05);
+    const warning = block.ice ? '#a8e8fb' : '#e9c48b';
+    c.save();
+    const stride = 2 + (1 - urgency) * 6;
+    c.globalAlpha *= 0.28 + urgency * 0.35;
+    rect(x, y, w, h, block.ice ? '#62bed9' : '#ba8642');
+    c.globalAlpha = 0.72 + urgency * 0.25;
+    for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+      const cornerX = x + (sx > 0 ? w : 0) + sx * stride;
+      const cornerY = y + (sy > 0 ? h : 0) + sy * stride;
+      line(cornerX, cornerY, cornerX - sx * 5, cornerY, 1, warning);
+      line(cornerX, cornerY, cornerX, cornerY - sy * 4, 1, warning);
+    }
+    const cx = x + w / 2;
+    const cy = y + h / 2;
+    line(cx - 3, cy - 2, cx, cy + 1, 1, warning);
+    line(cx, cy + 1, cx + 3, cy - 2, 1, warning);
+    c.restore();
+    if (remaining < 0.34) {
+      const altitude = 72 * remaining / 0.34;
+      c.save();
+      c.globalAlpha *= 0.5;
+      line(x + w / 2, y - altitude - h, x + w / 2, y - altitude - h - 15, 1, warning);
+      c.restore();
+      drawReferenceProp(c, { ...block, y: y - altitude }, time);
+    }
+  }
+
   const ambientShade = c.createRadialGradient(g.player.x, g.player.y - 28, 40, g.player.x, g.player.y - 42, h * 0.85);
   ambientShade.addColorStop(0, '#04070d00');
   ambientShade.addColorStop(1, '#04070d52');
@@ -186,8 +219,21 @@ export function paint(g) {
     rect(left + hazard.width - 1, hazard.y, 1, length, color);
     if (hazard.delay <= 0) rect(hazard.x - 2, hazard.y, 4, length, '#fff0d9');
   }
+  for (const shot of g.crewShots) {
+    line(shot.x - shot.dx * 5, shot.y - shot.dy * 5, shot.x, shot.y, 2, '#ffb64d');
+    rect(shot.x, shot.y, 2, 2, '#fff5c3');
+  }
   for (const e of g.enemies) {
     if (!e.active || !visible(e.y)) continue;
+    if (e.hp > 0 && e.aim) {
+      for (let step = 10; step <= 34; step += 6) {
+        const x = e.x + e.aim.dx * step;
+        const y = e.y + e.aim.dy * step;
+        if (g.wallAt(x, y)) break;
+        rect(x, y, 2, 2, '#ffcd77');
+      }
+      label('!', e.x, e.y - 23, 9, '#ffcd77', 'center');
+    }
     if (e.shock) {
       if (e.shock.remaining > 0) {
         c.save();
@@ -289,6 +335,7 @@ export function paint(g) {
     const rise = Math.min(1, elapsed / 0.045);
     const fade = 1 - Math.max(0, (progress - 0.5) / 0.5);
     const main = beam.lanes.find(lane => lane.main);
+
     const colors = ['#72aace', '#83d1f0', '#85d6bd', '#d99ac4', '#aca5ec', '#e0c38b'];
     const spiral = (front) => {
       if (!main || beam.tier < 5 || beam.tier === 7) return;
@@ -310,38 +357,50 @@ export function paint(g) {
         const color = beam.tier === 9
           ? coilColors[Math.floor((target - y + elapsed * 67) / 9) % coilColors.length]
           : front ? '#a1d7ef' : '#7290bb';
-        line(x, y, xNext, y + 2, 1, color);
+        if (main.iceAt !== undefined && y < main.iceAt) {
+          c.save();
+          c.globalAlpha *= 0.5;
+          line(x, y, xNext, y + 2, 1, color);
+          c.restore();
+        } else line(x, y, xNext, y + 2, 1, color);
       }
       c.restore();
     };
 
     spiral(false);
-    for (const lane of beam.lanes) {
-      const length = lane.y - lane.end;
-      if (length <= 0) continue;
+    const drawLane = (lane, start, end, alpha) => {
+      if (start <= end) return;
+      const { end: beamEnd } = lane;
+      const fullLength = lane.y - beamEnd;
+      const length = start - end;
       c.save();
-      c.globalAlpha = (0.55 + rise * 0.35) * fade;
+      c.globalAlpha *= (0.55 + rise * 0.35) * fade * alpha;
       if (lane.main) {
         const haze = lane.width / 2 + 2;
         const glow = c.createLinearGradient(lane.x - haze, 0, lane.x + haze, 0);
         glow.addColorStop(0, '#74b6fd00');
         glow.addColorStop(0.5, '#84c5f9cf');
         glow.addColorStop(1, '#74b6fd00');
-        rect(lane.x - haze, lane.end, haze * 2, length, glow);
-        rect(lane.x - lane.width / 2, lane.end, lane.width, length, '#6c9ed788');
-        rect(lane.x - 1, lane.end, 2, length, '#b9eaff');
-        if (elapsed < 0.16) rect(lane.x - 1, lane.end, 3, Math.min(length, 5), '#d4f0fc');
+        rect(lane.x - haze, end, haze * 2, length, glow);
+        rect(lane.x - lane.width / 2, end, lane.width, length, '#6c9ed788');
+        rect(lane.x - 1, end, 2, length, '#b9eaff');
+        if (elapsed < 0.16 && end === beamEnd) rect(lane.x - 1, end, 3, Math.min(length, 5), '#d4f0fc');
       } else {
         const color = colors[lane.tint];
-        const fringe = Math.min(0.28, Math.max(0.12, 15 / length));
-        const taper = c.createLinearGradient(0, lane.end, 0, lane.y);
+        const fringe = Math.min(0.28, Math.max(0.12, 15 / fullLength));
+        const taper = c.createLinearGradient(0, beamEnd, 0, lane.y);
         taper.addColorStop(0, color + '18');
         taper.addColorStop(fringe, color);
         taper.addColorStop(1 - fringe, color);
         taper.addColorStop(1, color + '18');
-        rect(lane.x, lane.end, 1, length, taper);
+        rect(lane.x, end, 1, length, taper);
       }
       c.restore();
+    };
+    for (const lane of beam.lanes) {
+      const boundary = lane.iceAt === undefined ? lane.end : Math.max(lane.end, lane.iceAt);
+      drawLane(lane, lane.y, boundary, 1);
+      drawLane(lane, boundary, lane.end, 0.5);
     }
     spiral(true);
 
@@ -367,7 +426,9 @@ export function paint(g) {
           const color = rainbow ? colors[(lane.tint + i) % colors.length] : '#91d9ff';
           const x = lane.x + direction * (1 + elapsed * 5);
           const length = Math.min(3 + beam.tier * 0.4 + i, bottom - y);
-          c.globalAlpha = fade * (0.48 + rise * 0.38);
+          const intensity = (lane.iceAt !== undefined && y < lane.iceAt) ||
+            (main.iceAt !== undefined && y < main.iceAt) ? 0.5 : 1;
+          c.globalAlpha = fade * (0.48 + rise * 0.38) * intensity;
           rect(x, y, 1, length, color);
           if (beam.tier >= 5 && y + length + 3 < bottom) {
             rect(x + direction, y + length + 2, 1, 1, color);
@@ -377,9 +438,9 @@ export function paint(g) {
           if (i === 0 && gap >= 5) {
             const pulseX = Math.round((main.x + lane.x) / 2);
             const pulseLength = Math.min(7 + beam.tier, bottom - y);
-            c.globalAlpha = fade * 0.30;
+            c.globalAlpha = fade * 0.30 * intensity;
             rect(pulseX - 1, y, 3, pulseLength, color);
-            c.globalAlpha = fade * (0.52 + rise * 0.20);
+            c.globalAlpha = fade * (0.52 + rise * 0.20) * intensity;
             rect(pulseX, y + 1, 1, Math.max(1, pulseLength - 2), color);
           }
         }
@@ -393,6 +454,15 @@ export function paint(g) {
     rect(beam.x - 4, beam.y - 5, 9, 2, '#7ebfff');
     rect(beam.x - 2, beam.y - 7, 5, 5, '#bfecff');
     for (const pulse of beam.pulses.slice(0, 9)) {
+      if (pulse.kind === 'ice') {
+        rect(pulse.x - 1, pulse.y - 1, 3, 2, '#d5f5ff');
+        continue;
+      }
+      if (pulse.kind === 'phase') {
+        line(pulse.x - 6, pulse.y + 1, pulse.x + 6, pulse.y - 4, 1, '#88f8ff');
+        rect(pulse.x - 2, pulse.y - 2, 5, 2, '#e7fcff');
+        continue;
+      }
       const size = pulse.kind === 'stop' ? 6 : 3;
       rect(pulse.x - size, pulse.y, size * 2 + 1, 1, '#a3cffa');
       rect(pulse.x, pulse.y - 2, 2, 4, '#c0def4');
@@ -403,6 +473,37 @@ export function paint(g) {
   for (const beam of g.beams) drawProjection(beam);
 
   for (const effect of g.impacts) {
+    if (effect.explosion) {
+      const age = 1 - effect.life / 0.38;
+      const radius = effect.radius * (0.18 + age * 0.82);
+      c.save();
+      c.globalAlpha *= 1 - age;
+      const flare = c.createRadialGradient(effect.x, effect.y, 0, effect.x, effect.y, radius);
+      flare.addColorStop(0, '#fff7cf');
+      flare.addColorStop(0.35, '#ffb279a6');
+      flare.addColorStop(1, '#a04e3800');
+      rect(effect.x - radius, effect.y - radius, radius * 2, radius * 2, flare);
+      for (let i = 0; i < 16; i++) {
+        const angle = i * Math.PI / 8;
+        rect(effect.x + Math.cos(angle) * radius, effect.y + Math.sin(angle) * radius,
+          2, 1, '#ffb174');
+      }
+      c.restore();
+      continue;
+    }
+    if (effect.steam) {
+      const age = 1 - effect.life / 0.72;
+      for (let i = -2; i <= 2; i++) {
+        const x = effect.x + i * effect.scale * (3 + age * 5) + Math.sin(age * 7 + i) * 3;
+        const y = effect.y - (4 + Math.abs(i)) * age * 5;
+        const radius = effect.scale * (5 + age * 10);
+        const vapor = c.createRadialGradient(x, y, 0, x, y, radius);
+        vapor.addColorStop(0, 'rgba(240,251,255,' + (1 - age) * 0.64 + ')');
+        vapor.addColorStop(1, '#c4e8f500');
+        rect(x - radius, y - radius, radius * 2, radius * 2, vapor);
+      }
+      continue;
+    }
     const age = 1 - effect.life / 0.28;
     const radius = (5 + age * 27) * effect.scale;
     if (age < 0.22) {
@@ -507,7 +608,7 @@ export function paint(g) {
     rect(0, 0, WIDTH, h, '#090e16dc');
     card(10, top, 172, 292);
     label('Demo 关卡', 16, top + 7, 15, '#ecf2ee');
-    label('金币 ∞  ·  火气 ∞', 176, top + 14, 8, '#f5cb97', 'right');
+    label('火气 ∞', 176, top + 14, 8, '#f5cb97', 'right');
     button('武器 ' + setup.weapons.length + '/2', 16, tabs, 78, 9, setup.tab === 'weapons');
     button('敌人设置', 98, tabs, 78, 9, setup.tab === 'enemies');
 
@@ -571,21 +672,17 @@ export function paint(g) {
     drawStatusBar();
     const boss = g.demo ? g.enemies.find(e => e.boss && e.active && e.hp > 0) : g.boss;
     if (boss?.hp > 0) {
-      card(23, g.top + 28, 146, 22);
-      label(boss.name, 30, g.top + 31, 8, '#ffc1b8');
-      label(boss.weapon.name + ' Lv.' + boss.weaponLevel, 163, g.top + 31, 7, '#d9c9ef', 'right');
-      rect(30, g.top + 42, 132, 3, '#583346');
-      rect(30, g.top + 42, 132 * boss.hp / boss.maxHp, 3, '#e97578');
+      const bossHud = g.top + Math.max(28, g.menuButton.h + 4);
+      card(23, bossHud, 146, 22);
+      label(boss.name, 30, bossHud + 3, 8, '#ffc1b8');
+      label(boss.weapon.name + ' Lv.' + boss.weaponLevel, 163, bossHud + 3, 7, '#d9c9ef', 'right');
+      rect(30, bossHud + 14, 132, 3, '#583346');
+      rect(30, bossHud + 14, 132 * boss.hp / boss.maxHp, 3, '#e97578');
     } else {
       const status = g.liftReady ? '电梯已开门' : g.camera > 0 ? '↑ 电梯'
         : '剩余 ' + g.remainingEnemies + ' · 电梯封锁';
       card(51, g.top + 28, 90, 12);
       label(status, 96, g.top + 30, 8, g.liftReady ? '#9effca' : '#c5b493', 'center');
-    }
-
-    if (g.demo) {
-      card(8, g.top + 53, 41, 12);
-      label('金币 ∞', 28, g.top + 55, 7, '#f1cd96', 'center');
     }
 
     const lowerShade = c.createLinearGradient(0, bottom - 82, 0, h);
@@ -629,50 +726,7 @@ export function paint(g) {
     const glide = leaving ? progress * progress : 1 - (1 - progress) ** 3;
     const cabinY = adjusting ? dockY : leaving
       ? dockY + (h + 43 - dockY) * glide : -43 + (dockY + 43) * glide;
-    const shaft = c.createLinearGradient(64, 0, 128, 0);
-    shaft.addColorStop(0, '#0c111a');
-    shaft.addColorStop(0.49, '#1a2633');
-    shaft.addColorStop(1, '#0c111a');
-    rect(0, 0, WIDTH, h, '#0a1119');
-    rect(64, 0, 64, h, shaft);
-    rect(63, 0, 2, h, '#253341');
-    rect(127, 0, 2, h, '#253341');
-    for (const x of [68, 124]) {
-      rect(x, 0, 2, h, '#344557');
-      rect(x + 2, 0, 1, h, '#151f2c');
-      for (let y = -21; y < h; y += 24) rect(x - 2, y, 6, 2, '#485a68');
-    }
-    for (const x of [89, 101]) rect(x, 0, 2, Math.max(0, cabinY - 26), '#657381');
-
-    c.save();
-    c.translate(96, 0);
-    c.scale(0.79, 1);
-    c.translate(-96, 0);
-    soft(61, cabinY - 27, 70, 56, 4, '#080d14');
-    soft(63, cabinY - 29, 66, 55, 4, '#65778b');
-    soft(65, cabinY - 27, 62, 51, 3, '#25323f');
-    rect(67, cabinY - 22, 58, 38, '#171f2a');
-    rect(70, cabinY - 20, 52, 3, '#a9c9cc');
-    rect(68, cabinY + 13, 56, 7, '#47545f');
-    rect(69, cabinY + 14, 54, 1, '#69818c');
-    rect(115, cabinY - 11, 5, 12, '#334653');
-    rect(116, cabinY - 9, 3, 2, '#93dbb3');
-    rect(116, cabinY - 5, 3, 1, '#688694');
-    drawReferenceActor(c, {
-      ...g.player, x: 96, y: cabinY + 8, angle: Math.PI / 2,
-    }, { ...g, walking: 0, hurt: 0 }, true, false);
-    const gap = adjusting ? 48 : leaving ? 48 * Math.max(0, 1 - progress * 4)
-      : 27 * Math.max(0, (progress - 0.68) / 0.32) + 21;
-    const doorWidth = (52 - gap) / 2;
-    if (doorWidth > 0) {
-      for (const x of [70, 122 - doorWidth]) {
-        rect(x, cabinY - 16, doorWidth, 29, '#4a647479');
-        rect(x, cabinY - 16, 1, 29, '#9db3bf');
-      }
-    }
-    rect(64, cabinY + 21, 64, 3, '#acbec5');
-    rect(78, cabinY - 27, 36, 3, adjusting ? '#9dd5bb' : '#96b5c4');
-    c.restore();
+    drawElevatorShaft(g, rect, 0, 0, cabinY + 22);
 
     drawStatusBar();
     if (!adjusting) {
@@ -719,8 +773,9 @@ export function paint(g) {
         { label: g.equipped.length ? (bossIndexAt(g.level) ? '↓ 进入下一关' : '↓ 继续下一层') : '请装备武器',
           bg: g.equipped.length ? '#9bd4bf' : '#25323f',
           ink: g.equipped.length ? '#172e32' : '#8293a3' },
-        { label: g.adUpgradeUsed ? '加速已使用' : g.upgrades.every(level => level >= floorLimit) ? '已达本层上限' : '广告升级 +1',
-          bg: '#35475d', ink: '#c7dbe6' },
+        ...(showAdTestButtons ? [{ label: g.adUpgradeUsed ? '加速已使用' :
+          g.upgrades.every(level => level >= floorLimit) ? '已达本层上限' : '广告升级 +1',
+          bg: '#35475d', ink: '#c7dbe6' }] : []),
         { label: '退出到主界面', bg: '#263340', ink: '#d5b6b0' },
       ];
       for (const [i, action] of actions.entries()) {
@@ -728,9 +783,9 @@ export function paint(g) {
         soft(67, y, 58, 21, 2, action.bg);
         label(action.label, 96, y + 6, 8, action.ink, 'center');
       }
-      if (g.newWeapon) label('获得 ' + g.newWeapon + ' Lv.1', 96, layout.actionsY + 76, 7, '#f0ca93', 'center');
+      if (g.newWeapon) label('获得 ' + g.newWeapon + ' Lv.1', 96, layout.actionsY + layout.exitOffset + 28, 7, '#f0ca93', 'center');
 
-      if (g.adSelecting && !paused) {
+      if (showAdTestButtons && g.adSelecting && !paused) {
         rect(0, 0, WIDTH, h, '#090f18ac');
         card(10, layout.adY, 172, 83);
         label('选择武器升一级', 17, layout.adY + 7, 10, '#f1f3ef');
@@ -769,16 +824,21 @@ export function paint(g) {
     return;
   }
   if (g.mode === 'over') {
-    card(20, mid - 57, 152, 130);
+    card(20, mid - 57, 152, showAdTestButtons ? 130 : 100);
     rect(27, mid - 48, 2, 21, '#ed9e88');
     label('下班失败', 34, mid - 49, 15, '#ffe8de');
     label('在第 ' + g.level + ' 层倒下', 34, mid - 29, 8, '#abc0d0');
-    const options = [g.bossStart ? '从 Boss 开战时重试' : '从本关起点重试', '从当前楼层重试', '退出到主界面'];
-    for (const [i, offset] of failureButtons.entries()) {
+    const options = {
+      retryChapter: g.bossStart ? '从 Boss 开战时重试' : '从本关起点重试',
+      retryFloor: '从当前楼层重试',
+      exit: '退出到主界面',
+    };
+    for (const { id, offset } of failureButtons) {
       const y = mid + offset;
-      soft(27, y, 138, 24, 3, i === 0 ? '#a0d6c4' : '#283545');
-      label(options[i], 34, y + 7, 9, i === 0 ? '#172e32' : i === 1 ? '#c4d8eb' : '#e4e9ed');
-      if (i === 1) {
+      const primary = id === 'retryChapter';
+      soft(27, y, 138, 24, 3, primary ? '#a0d6c4' : '#283545');
+      label(options[id], 34, y + 7, 9, primary ? '#172e32' : '#e4e9ed');
+      if (id === 'retryFloor') {
         soft(132, y + 5, 26, 14, 2, '#364454');
         label('广告', 145, y + 8, 7, '#b6cadd', 'center');
       }
