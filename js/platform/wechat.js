@@ -1,0 +1,16 @@
+export const wechat = {
+  createCanvas: () => wx.createCanvas(),
+  windowInfo: () => wx.getWindowInfo ? wx.getWindowInfo() : wx.getSystemInfoSync(),
+  menuRect: () => wx.getMenuButtonBoundingClientRect?.(),
+  onTouchStart: listener => wx.onTouchStart(listener),
+  onTouchMove: listener => wx.onTouchMove(listener),
+  onTouchEnd: listener => wx.onTouchEnd(listener),
+  onTouchCancel: listener => wx.onTouchCancel(listener),
+  onHide: listener => wx.onHide(listener),
+  frame: listener => requestAnimationFrame(listener),
+  getStorage: key => wx.getStorageSync?.(key),
+  setStorage: (key, value) => wx.setStorageSync?.(key, value),
+  removeStorage: key => wx.removeStorageSync?.(key),
+  vibrate: () => wx.vibrateShort?.({ type: 'light', fail() {} }),
+  createAudio: () => wx.createInnerAudioContext?.(),
+};

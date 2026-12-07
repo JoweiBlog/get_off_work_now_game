@@ -10,7 +10,8 @@ const tracks = {
 };
 
 export class CombatAudio {
-  constructor() {
+  constructor(createAudio) {
+    this.createAudio = createAudio;
     this.enabled = true;
     this.voices = new Map();
     this.impacts = new Map();
@@ -18,7 +19,7 @@ export class CombatAudio {
 
   play(sound, gain = 1) {
     const track = tracks[sound];
-    if (!this.enabled || !track || !wx.createInnerAudioContext) return;
+    if (!this.enabled || !track) return;
     const [src, volume] = track;
     const now = Date.now();
     let group = this.voices.get(sound);
@@ -32,7 +33,8 @@ export class CombatAudio {
       const index = group.cursor;
       let context = group.contexts[index];
       if (!context) {
-        context = wx.createInnerAudioContext();
+        context = this.createAudio();
+        if (!context) return;
         context.src = src;
         group.contexts[index] = context;
       } else {

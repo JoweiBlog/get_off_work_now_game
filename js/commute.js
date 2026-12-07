@@ -54,33 +54,25 @@ const debris = {
   speaker: [24, 1.1, 3, '#ffd094'],
 };
 export default class Main {
-  constructor() {
-    const { windowWidth, windowHeight, pixelRatio = 1, safeArea } = wx.getWindowInfo
-      ? wx.getWindowInfo() : wx.getSystemInfoSync();
-    this.canvas = wx.createCanvas();
+  constructor(platform) {
+    this.platform = platform;
+    this.canvas = platform.createCanvas();
     this.ctx = this.canvas.getContext('2d');
-    this.scale = windowWidth / WIDTH;
-    this.height = Math.round(windowHeight / this.scale);
-    const resolution = Math.max(2, Math.min(6, this.scale * pixelRatio));
-    this.canvas.width = Math.round(WIDTH * resolution);
-    this.canvas.height = Math.round(this.height * resolution);
-    this.ctx.scale(this.canvas.width / WIDTH, this.canvas.height / this.height);
-    const capsule = wx.getMenuButtonBoundingClientRect?.();
-    const hasCapsule = capsule && capsule.left > windowWidth * 0.55 && capsule.bottom > capsule.top;
-    this.top = hasCapsule ? capsule.top / this.scale : (safeArea?.top || 0) / this.scale + 5;
-    const menuHeight = hasCapsule ? (capsule.bottom - capsule.top) / this.scale : 21;
-    const right = hasCapsule ? (capsule.left - 42) / this.scale - 3 : WIDTH - 7;
-    this.menuButton = { x: right - 19, w: 19, h: menuHeight };
-    this.bottomInset = Math.max(0, Math.ceil((windowHeight - (safeArea?.bottom ?? windowHeight)) / this.scale));
-    this.hapticsEnabled = wx.getStorageSync?.(hapticsKey) !== false;
+    this.resize();
+    platform.onResize?.(() => {
+      this.touch = null;
+      this.configTouch = null;
+      this.resize();
+    });
+    this.hapticsEnabled = this.platform.getStorage(hapticsKey) !== false;
     this.lastVibration = -Infinity;
-    this.combatAudio = new CombatAudio();
-    this.combatAudio.enabled = wx.getStorageSync?.(audioKey) !== false;
+    this.combatAudio = new CombatAudio(platform.createAudio);
+    this.combatAudio.enabled = this.platform.getStorage(audioKey) !== false;
     this.storySave = this.readStorySave();
     this.saveElapsed = 0;
     this.reset();
     this.mode = 'title';
-    wx.onTouchStart(e => {
+    platform.onTouchStart(e => {
       const touches = Array.from(e.changedTouches);
       if (this.mode === 'title' && (touches.length !== 1 || e.touches?.length > 1)) {
         this.titleTaps = [];
@@ -88,7 +80,7 @@ export default class Main {
       }
       for (const touch of touches) this.startTouch(touch);
     });
-    wx.onTouchMove(e => {
+    platform.onTouchMove(e => {
       if (this.configTouch) {
         const config = Array.from(e.touches).find(touch => touch.identifier === this.configTouch.id);
         if (config) this.moveConfigTouch(config);
@@ -102,9 +94,9 @@ export default class Main {
       drag.x = t.clientX;
       drag.y = t.clientY;
     });
-    wx.onTouchEnd(e => this.endTouch(e));
-    wx.onTouchCancel(e => this.endTouch(e, true));
-    wx.onHide(() => {
+    platform.onTouchEnd(e => this.endTouch(e));
+    platform.onTouchCancel(e => this.endTouch(e, true));
+    platform.onHide(() => {
       this.saveStory();
       this.touch = null;
       this.last = null;
@@ -119,14 +111,33 @@ export default class Main {
       }
       this.last = time;
       paint(this);
-      requestAnimationFrame(frame);
+      platform.frame(frame);
     };
-    requestAnimationFrame(frame);
+    platform.frame(frame);
+  }
+
+  resize() {
+    const { windowWidth, windowHeight, pixelRatio = 1, safeArea } = this.platform.windowInfo();
+    this.scale = windowWidth / WIDTH;
+    this.height = Math.round(windowHeight / this.scale);
+    const resolution = Math.max(2, Math.min(6, this.scale * pixelRatio));
+    this.canvas.width = Math.round(WIDTH * resolution);
+    this.canvas.height = Math.round(this.height * resolution);
+    this.ctx.scale(this.canvas.width / WIDTH, this.canvas.height / this.height);
+    const capsule = this.platform.menuRect?.();
+    const hasCapsule = capsule && capsule.left > windowWidth * 0.55 && capsule.bottom > capsule.top;
+    this.top = hasCapsule ? capsule.top / this.scale : (safeArea?.top || 0) / this.scale + 5;
+    const menuHeight = hasCapsule ? (capsule.bottom - capsule.top) / this.scale : 21;
+    const right = hasCapsule ? (capsule.left - 42) / this.scale - 3 : WIDTH - 7;
+    const menuWidth = 19;
+    const menuX = this.platform.centerMenuButton ? (WIDTH - menuWidth) / 2 : right - menuWidth;
+    this.menuButton = { x: menuX, w: menuWidth, h: menuHeight };
+    this.bottomInset = Math.max(0, Math.ceil((windowHeight - (safeArea?.bottom ?? windowHeight)) / this.scale));
   }
 
   readStorySave() {
     try {
-      const raw = wx.getStorageSync?.(storyKey);
+      const raw = this.platform.getStorage(storyKey);
       if (!raw) return null;
       const save = JSON.parse(raw);
       if (!Number.isInteger(save.run?.level) || save.run.level < 1 ||
@@ -207,7 +218,7 @@ export default class Main {
     try {
       const serialized = JSON.stringify(save);
       this.storySave = JSON.parse(serialized);
-      wx.setStorageSync?.(storyKey, serialized);
+      this.platform.setStorage(storyKey, serialized);
     } catch {
       // Keep the run playable when the storage API is unavailable.
     }
@@ -218,7 +229,7 @@ export default class Main {
     const save = !fresh && this.storySave;
     if (!save) {
       if (fresh) {
-        for (const key of [storyKey, 'commute-collection', 'commute-collection-v2']) wx.removeStorageSync?.(key);
+        for (const key of [storyKey, 'commute-collection', 'commute-collection-v2']) this.platform.removeStorage(key);
         this.storySave = null;
       }
       this.reset();
@@ -508,12 +519,12 @@ export default class Main {
       if (action === 'exit') this.returnToTitle();
       if (action === 'haptics') {
         this.hapticsEnabled = !this.hapticsEnabled;
-        wx.setStorageSync?.(hapticsKey, this.hapticsEnabled);
+        this.platform.setStorage(hapticsKey, this.hapticsEnabled);
       }
       if (action === 'audio') {
         this.combatAudio.enabled = !this.combatAudio.enabled;
         if (!this.combatAudio.enabled) this.combatAudio.stop();
-        wx.setStorageSync?.(audioKey, this.combatAudio.enabled);
+        this.platform.setStorage(audioKey, this.combatAudio.enabled);
       }
       return;
     }
@@ -698,12 +709,12 @@ export default class Main {
   }
 
   vibrateOnHit() {
-    if (!this.hapticsEnabled || typeof wx.vibrateShort !== 'function') return;
+    if (!this.hapticsEnabled || !this.platform.vibrate) return;
     const now = Date.now();
     if (now - this.lastVibration < 100) return;
     this.lastVibration = now;
     try {
-      wx.vibrateShort({ type: 'light', fail() {} });
+      this.platform.vibrate();
     } catch {
       // Some simulators expose the API without a vibration motor.
     }
