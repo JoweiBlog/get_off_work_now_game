@@ -1,5 +1,6 @@
 import { flameWeapon } from './flame-fan.js';
 import { electricWeapon } from './electric-arc.js';
+import { cryoWeapon } from './cryo-mist.js';
 
 export const FIRST_BOSS_HP = 2800;
 export const MAX_WEAPON_LEVEL = 99;
@@ -11,7 +12,7 @@ export const bossProfiles = [
   { name: '电弧运维主管', floor: 15, hp: 21500, hitHalfWidth: 24, hitHalfHeight: 14, weakHp: 2435, line: '故障还没排完！', threat: '紧急放电', attack: 'electric' },
 ];
 export const FINAL_FLOOR = bossProfiles[bossProfiles.length - 1].floor;
-export const WEAPON_COUNT = 4;
+export const WEAPON_COUNT = 5;
 
 export function chapterAt(floor) {
   const index = bossProfiles.findIndex(profile => floor <= profile.floor);
@@ -131,7 +132,7 @@ export function makeDemoCrew(encounter, kinds) {
 const coreWeapons = [
   { name: '钉锋', icon: '钉', mode: 'staple', accent: '#ffd489' },
   { name: '投影仪', icon: '光', mode: 'beam', accent: '#b3caff' },
-  flameWeapon, electricWeapon,
+  flameWeapon, electricWeapon, cryoWeapon,
 ];
 
 export function weaponFor(index) {
@@ -164,6 +165,7 @@ export function migrateWeaponSnapshot(snapshot) {
 const effectPalettes = {
   staple: ['#ffe6a4', '#ffaf67', '#ff806b', '#ffe270', '#fff9c2', '#f0b1ff', '#9be7ff', '#ff9871', '#fff1a1', '#ffd8ff'],
   beam: ['#9bd5ff', '#9aeaff', '#aeb8ff', '#d5a0ff', '#f49ada', '#85ffe4', '#8fbcff', '#ffaac1', '#dfccff', '#abfff4'],
+  cryo: ['#d7f6ff', '#c2f1ff', '#aee9ff', '#9be2ff', '#bff3ff', '#d9fbff', '#a6e8ff', '#e8feff', '#c6f1ff', '#f2ffff'],
 };
 
 export function weaponEffect(mode, level) {

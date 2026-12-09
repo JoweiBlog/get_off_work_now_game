@@ -1,7 +1,8 @@
 import { CombatAudio } from './combat-audio.js';
 import { fireBossFlame, fireFlame, updateFlames } from './flame-fan.js';
 import { fireBossElectric, fireElectric, updateElectric, markShock } from './electric-arc.js';
-import { FINAL_FLOOR, MAX_WEAPON_LEVEL, bossIndexAt, bossProfiles, crewHealth, crewNames, makeDemoCrew, makeEncounter,
+import { fireCryo, updateCryo, slowMultiplier } from './cryo-mist.js';
+import { FINAL_FLOOR, MAX_WEAPON_LEVEL, WEAPON_COUNT, bossIndexAt, bossProfiles, crewHealth, crewNames, makeDemoCrew, makeEncounter,
   migrateWeaponSnapshot, projectionCooldown, projectionLanes, seededRandom, storyWeaponLimit, upgradeCost,
   weaponEffect, weaponFor } from './balance.js';
 import { WIDTH, office, materials, crewStations, iceBlocks } from './office.js';
@@ -361,6 +362,8 @@ export default class Main {
     this.crewShots = [];
     this.flameFans = [];
     this.electricShots = [];
+    this.cryoMists = [];
+    this.cryoTick = 0;
     this.scorches = new Map();
     this.stagedCrew = [];
     this.newWeapon = null;
@@ -432,8 +435,9 @@ export default class Main {
       return;
     }
     if (setup.tab === 'weapons') {
-      if (y >= layout.list && y < layout.list + 76) {
+      if (y >= layout.list && y < layout.list + 114) {
         const index = Math.floor((y - layout.list) / 38) * 2 + Number(x >= 96);
+        if (index >= WEAPON_COUNT) return;
         if (setup.weapons.includes(index)) setup.weapons = setup.weapons.filter(weapon => weapon !== index);
         else if (setup.weapons.length < 2) setup.weapons.push(index);
       } else if (y >= layout.controls && y < layout.controls + 23) {
@@ -819,6 +823,7 @@ export default class Main {
 
   hitEnemy(e, damage, angle, force, stun, beamColor, electric = false) {
     if (e.hp <= 0 || damage <= 0) return;
+    if (e.frozen > 0) damage = Math.round(damage * (e.freezeBonus || 1.5));
     this.vibrateOnHit();
     e.hp = Math.max(0, e.hp - damage);
     e.station = null;
@@ -861,6 +866,11 @@ export default class Main {
     if (weapon.mode === 'electric') {
       fireElectric(this, level);
       this.combatAudio.play('fire-electric');
+      return;
+    }
+    if (weapon.mode === 'cryo') {
+      fireCryo(this, level);
+      this.combatAudio.play('fire-cryo');
       return;
     }
     const { tier, color, accent } = weaponEffect(weapon.mode, level);
@@ -1437,6 +1447,7 @@ export default class Main {
     for (const boss of this.enemies) {
       if (!boss.boss || !boss.active || boss.arrival) continue;
       if (boss.hp > 0) {
+        if (boss.frozen > 0) continue;
         if (boss.index === 3 && !boss.weak) this.advanceBossIce(boss, dt);
         this.advanceBoss(boss, dt);
       } else if (!boss.resolved) {
@@ -1645,6 +1656,7 @@ export default class Main {
         speed += 21;
       }
       if (trailing) speed *= 0.55;
+      speed *= slowMultiplier(e);
       if ((e.speaks || e.kind === 2) && !e.spoke && d < 92 && e.y > this.camera + this.top + 50 &&
           e.y < this.camera + this.height - this.bottomInset && this.clearLine(e, p)) {
         e.spoke = true;
@@ -1750,6 +1762,7 @@ export default class Main {
     this.updateBullets(dt);
     updateFlames(this, dt);
     updateElectric(this, dt);
+    updateCryo(this, dt);
     for (const mark of this.stapleMarks) mark.life -= dt;
     this.stapleMarks = this.stapleMarks.filter(mark => mark.life > 0);
     this.updateBoss(dt);

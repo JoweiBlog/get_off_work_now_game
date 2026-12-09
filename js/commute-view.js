@@ -1,5 +1,6 @@
 import { drawFlames, drawFlameFog, drawFlameSparks } from './flame-fan.js';
 import { drawElectric, drawShock, shockOpacity } from './electric-arc.js';
+import { drawCryo, drawFrozenShell, drawChillTint } from './cryo-mist.js';
 import { STORY_WEAPON_LIMIT, WEAPON_COUNT, bossIndexAt, bossProfiles, crewNames, storyWeaponLimit, upgradeCost, weaponFor } from './balance.js';
 import { drawReferenceFloor, drawReferenceProp, drawReferenceActor, drawReferenceElevator } from './office-art.js';
 import { WIDTH, materials } from './office.js';
@@ -19,6 +20,7 @@ const weaponIcons = {
   beam: ['.11111..', '112211..', '11212111', '111111..', '.1..1...'],
   flame: ['...1....', '..11.1..', '.11211..', '1122211.', '.11111..'],
   electric: ['....11..', '...11...', '.111111.', '...11...', '..11....'],
+  cryo: ['..1111..', '.122221.', '12222221', '.122221.', '..1111..'],
 };
 
 export function paint(g) {
@@ -223,6 +225,7 @@ export function paint(g) {
     line(shot.x - shot.dx * 5, shot.y - shot.dy * 5, shot.x, shot.y, 2, '#ffb64d');
     rect(shot.x, shot.y, 2, 2, '#fff5c3');
   }
+  drawCryo(c, g.cryoMists);
   for (const e of g.enemies) {
     if (!e.active || !visible(e.y)) continue;
     if (e.hp > 0 && e.aim) {
@@ -267,6 +270,8 @@ export function paint(g) {
     } else {
       drawReferenceActor(c, e, g, false);
     }
+    if (e.frozen > 0) drawFrozenShell(c, e, time);
+    else if (e.chill > 0) drawChillTint(c, e);
     if (e.boss) {
       rect(e.x + 5, e.y - 4, 6, 4, '#222a36');
       rect(e.x + 9, e.y - 3, 2, 2, e.weapon.accent);

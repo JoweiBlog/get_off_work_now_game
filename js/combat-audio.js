@@ -1,6 +1,8 @@
 const tracks = {
   'fire-flame': ['audio/weapons/fire-flame.wav', 0.40],
   'fire-electric': ['audio/weapons/fire-electric.wav', 0.34],
+  // Placeholder: the canister hiss reuses the spray sample until a dedicated WAV is recorded.
+  'fire-cryo': ['audio/weapons/fire-flame.wav', 0.30],
   'fire-heavy': ['audio/staple/fire-heavy.mp3', 0.42],
   laser: ['audio/staple/laser.mp3', 0.37],
   blast: ['audio/staple/blast.mp3', 0.60],
