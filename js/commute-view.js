@@ -246,6 +246,7 @@ export function paint(g) {
       }
       continue;
     }
+    if (!e.hp) continue;
     if (e.burn > 0) {
       const flicker = (Math.floor(g.last / 40) + Math.floor(e.x)) % 3;
       for (let i = 0; i < 5; i++) {
@@ -257,11 +258,6 @@ export function paint(g) {
         rect(e.x - 6, e.y - 6, 12, 12, e.burnColor + '42');
         rect(e.x - 5, e.y + 7, 10, 1, '#ffbe8b');
       }
-    }
-    if (!e.hp) {
-      rect(e.x - 5, e.y + 3, 9, 3, '#161c25');
-      rect(e.x - 3, e.y + 1, 5, 3, '#847b78');
-      continue;
     }
     if (e.entry === 'return' && e.arrival) {
       c.save();

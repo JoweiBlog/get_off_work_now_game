@@ -2,16 +2,22 @@ import { WIDTH } from './office.js';
 
 export const electricWeapon = { name: '电弧枪', mode: 'electric', accent: '#9de8ff' };
 
-// Main lines, branches per main line, and branch depth.
-const tiers = [
-  [1, 0, 0], [1, 0, 0], [1, 1, 1], [2, 1, 1], [2, 2, 1],
-  [3, 2, 1], [3, 2, 2], [3, 2, 2], [4, 2, 2], [4, 3, 2],
+// Main lines, branches per main line, extra branch depth, and fan half-angle.
+// The fan grows every three levels so the early weapon already covers the lane.
+const stages = [
+  [2, 0, 0, 0.30], [2, 1, 0, 0.36], [2, 1, 0, 0.42], [3, 1, 0, 0.46],
+  [3, 1, 1, 0.50], [3, 2, 1, 0.54], [4, 2, 1, 0.57], [4, 2, 1, 0.60],
+  [4, 2, 2, 0.63], [5, 3, 2, 0.66],
 ];
 const speed = 900;
 const packetLength = 42;
 const overshoot = 22;
 const shockHold = 0.18;
 const shockFade = 0.12;
+const latchReach = [8, 5];
+
+const stageFor = level => stages[Math.min(stages.length - 1, Math.max(0, Math.floor((level - 1) / 3)))];
+const visualTier = level => Math.min(9, Math.floor(level / 10));
 
 function blockedSegment(game, start, end) {
   const length = Math.hypot(end.x - start.x, end.y - start.y);
@@ -27,6 +33,40 @@ function blockedSegment(game, start, end) {
   return null;
 }
 
+function gapToSegment(point, start, end) {
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
+  const lengthSq = dx * dx + dy * dy || 1;
+  const fraction = Math.max(0, Math.min(1, ((point.x - start.x) * dx + (point.y - start.y) * dy) / lengthSq));
+  return Math.hypot(point.x - (start.x + dx * fraction), point.y - (start.y + dy * fraction));
+}
+
+// Let a nearby live target bend the arc into itself instead of letting a thin line slip past.
+function latchTarget(game, shot, from, planned, depth) {
+  if (shot.owner) return null;
+  const radius = latchReach[Math.min(depth, 1)];
+  const aheadX = planned.x - from.x;
+  const aheadY = planned.y - from.y;
+  const left = Math.min(from.x, planned.x) - radius;
+  const right = Math.max(from.x, planned.x) + radius;
+  const top = Math.min(from.y, planned.y) - radius;
+  const bottom = Math.max(from.y, planned.y) + radius;
+  let target = null;
+  let best = radius;
+  for (const enemy of game.enemies) {
+    if (!enemy.active || !enemy.hp || shot.hits.has(enemy)) continue;
+    if (enemy.x < left || enemy.x > right || enemy.y < top || enemy.y > bottom) continue;
+    if (enemy.y < shot.top || enemy.y > shot.bottom) continue;
+    if ((enemy.x - from.x) * aheadX + (enemy.y - from.y) * aheadY <= 0) continue;
+    const gap = gapToSegment(enemy, from, planned);
+    if (gap < best) {
+      best = gap;
+      target = enemy;
+    }
+  }
+  return target && { x: target.x, y: target.y };
+}
+
 function traceLine(game, shot, origin, angle, begins, depth) {
   const dx = Math.cos(angle);
   const dy = Math.sin(angle);
@@ -35,7 +75,7 @@ function traceLine(game, shot, origin, angle, begins, depth) {
   const toSide = dx > 1e-6 ? (WIDTH - origin.x) / dx : dx < -1e-6 ? -origin.x / dx : Infinity;
   const visibleReach = Math.max(0, Math.min(toVertical, toSide));
   const reach = visibleReach + overshoot;
-  const line = { segments: [], depth, visibleReach };
+  const line = { segments: [], depth, reach: 0 };
   const steps = Math.max(2, Math.ceil(reach / (depth ? 5 : 7)));
   let point = origin;
   let distance = begins;
@@ -48,21 +88,23 @@ function traceLine(game, shot, origin, angle, begins, depth) {
       x: origin.x + dx * forward - dy * kink,
       y: origin.y + dy * forward + dx * kink,
     };
-    const contact = blockedSegment(game, point, planned);
-    const end = contact || planned;
+    const latch = depth < 2 ? latchTarget(game, shot, point, planned, depth) : null;
+    const contact = blockedSegment(game, point, latch ?? planned);
+    const end = contact || latch || planned;
     const length = Math.hypot(end.x - point.x, end.y - point.y);
     line.segments.push({ from: point, to: end, start: distance, length, angle, wall: contact?.wall });
     distance += length;
     point = end;
-    if (contact) break;
+    if (contact || latch) break;
   }
+  line.reach = distance - begins;
   shot.lines.push(line);
   shot.end = Math.max(shot.end, (distance + packetLength) / speed);
   return line;
 }
 
 function branchAt(game, shot, line, fraction, angle) {
-  const step = Math.floor(line.visibleReach * fraction / (line.depth ? 5 : 7));
+  const step = Math.floor(line.reach * fraction / (line.depth ? 5 : 7));
   const segment = line.segments[step];
   if (!segment || segment.wall || segment.to.x <= 0 || segment.to.x >= WIDTH ||
       segment.to.y <= shot.top || segment.to.y >= shot.bottom) return null;
@@ -70,7 +112,7 @@ function branchAt(game, shot, line, fraction, angle) {
 }
 
 export function fireElectric(game, level) {
-  game.cooldown = Math.max(0.51, 0.78 - level * 0.0026);
+  game.cooldown = Math.max(0.38, 0.62 - level * 0.0045);
   addShot(game, level, { x: game.player.x, y: game.player.y - 5 }, -Math.PI / 2);
 }
 
@@ -113,12 +155,13 @@ export function fireBossElectric(game, owner, angle, angry) {
 }
 
 function addShot(game, level, origin, direction) {
-  const tier = Math.min(9, Math.floor(level / 10));
-  const [mainCount, branchCount, branchDepth] = tiers[tier];
+  const tier = visualTier(level);
+  const [mainCount, branchCount, branchDepth, fan] = stageFor(level);
   const shot = { age: 0, end: 0, top: game.camera, bottom: game.camera + game.height,
     tier, damage: 17 + level * 4, hits: new Set(), lines: [] };
+  const step = mainCount > 1 ? fan * 2 / (mainCount - 1) : 0;
   for (let index = 0; index < mainCount; index++) {
-    const angle = direction + (index - (mainCount - 1) / 2) * 0.18;
+    const angle = direction + (index - (mainCount - 1) / 2) * step;
     const main = traceLine(game, shot, origin, angle, index * 10, 0);
     for (let branch = 0; branch < branchCount; branch++) {
       const side = (index + branch) % 2 ? -1 : 1;

@@ -15,6 +15,8 @@ const SCROLL_SPEED = 18;
 const softProps = new Set(['box', 'cartons', 'sofa', 'plant', 'set']);
 const wetProps = new Set(['cooler', 'waterJug']);
 const glassProps = new Set(['glass', 'screen', 'projectionCover']);
+// Small floor clutter: shots still land on it and break it, but nobody gets stuck walking over it.
+const stepOverProps = new Set(['chair', 'box', 'plant', 'lamp', 'camera']);
 const hapticsKey = 'commute-haptics';
 const audioKey = 'commute-audio';
 const storyKey = 'commute-story-v1';
@@ -672,14 +674,19 @@ export default class Main {
       y + ry > b.y && y - ry < b.y + b.h);
   }
 
+  walkAt(x, y, r = 0, ry = r) {
+    return this.solids.find(b => b.hp > 0 && !stepOverProps.has(b.type) &&
+      x + r > b.x && x - r < b.x + b.w && y + ry > b.y && y - ry < b.y + b.h);
+  }
+
   move(a, dx, dy) {
     const inset = a.hitHalfWidth ?? 8;
     const x = clamp(a.x + dx, inset, WIDTH - inset);
     const y = clamp(a.y + dy, 18, this.floorLength - 12);
     const rx = a.hitHalfWidth ?? (a.kind === 2 ? 6 : 4);
     const ry = a.hitHalfHeight ?? rx;
-    if (!this.wallAt(x, a.y, rx, ry)) a.x = x;
-    if (!this.wallAt(a.x, y, rx, ry)) a.y = y;
+    if (!this.walkAt(x, a.y, rx, ry)) a.x = x;
+    if (!this.walkAt(a.x, y, rx, ry)) a.y = y;
   }
 
   clearLine(a, b, ignore, projection = false) {
@@ -1669,13 +1676,13 @@ export default class Main {
     const bottom = Math.min(this.floorLength - 12, next + this.height - this.bottomInset - 33);
     const y = clamp(p.y, top, Math.max(top, bottom));
     if (y === p.y) return;
-    if (!this.wallAt(p.x, y, 4)) {
+    if (!this.walkAt(p.x, y, 4)) {
       p.y = y;
       return;
     }
     for (let delta = 2; delta < WIDTH; delta += 2) {
       for (const x of [p.x - delta, p.x + delta]) {
-        if (x < 8 || x > WIDTH - 8 || this.wallAt(x, y, 4)) continue;
+        if (x < 8 || x > WIDTH - 8 || this.walkAt(x, y, 4)) continue;
         p.x = x;
         p.y = y;
         return;
